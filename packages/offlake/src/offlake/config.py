@@ -71,7 +71,17 @@ class Config:
         if not re.fullmatch(r"[a-z][a-z0-9_]*", config.hive_database):
             raise ConfigError("HIVE_DATABASE must be lower-case letters, digits and _, "
                               f"not {config.hive_database!r}")
+        config.data_proxy_map()
         return config
+
+    def data_proxy_map(self) -> dict[str, str]:
+        if not self.data_proxy:
+            return {}
+        name, separator, reachable = self.data_proxy.partition("=")
+        if not (name and separator and reachable):
+            raise ConfigError("HDFS_DATA_PROXY must look like datanode:9864=127.0.0.1:9864, "
+                              f"not {self.data_proxy!r}")
+        return {name: reachable}
 
 
 def _integer(env: Mapping[str, str], name: str, default: int) -> int:

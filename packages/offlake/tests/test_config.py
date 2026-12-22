@@ -27,6 +27,7 @@ def test_password_is_not_printed():
     {"LAKE_ROOT": "/"}, {"LAKE_ROOT": ""}, {"LAKE_ROOT": "/lake"}, {"LAKE_ROOT": "lake/raw"},
     {"LAKE_ROOT": "/lake/../other"}, {"HIVE_DATABASE": "raw-tracking"},
     {"ETL_BATCH_ROWS": "0"}, {"ETL_BATCH_ROWS": "-5"}, {"POSTGRES_PORT": "abc"},
+    {"HDFS_DATA_PROXY": "datanode:9864"},
 ])
 def test_unusable_settings_are_refused_by_name(env):
     with pytest.raises(ConfigError, match=next(iter(env))):
