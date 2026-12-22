@@ -15,10 +15,13 @@ test:
 logs:
 	docker compose logs -f
 
-# WARNING: --reset drops and recreates offball_sim. Everything in it is lost.
+# WARNING: --reset drops and recreates offball_sim, or the database named in
+# OFFSIM_DATABASE_URL. Everything in it is lost. The prompt shows only the
+# name, never the URL, which can hold a password.
 # One shell line on purpose: as two, `make -i` would carry on after a "no".
 seed:
-	@printf 'This DELETES everything in offball_sim and rebuilds it.\nType yes to continue: '; \
+	@db=$$(uv run python -c "from offsim.backfill import reset_target; print(reset_target(), end='')") || exit 1; \
+	printf 'This DELETES everything in the database %s and rebuilds it.\nType yes to continue: ' "$$db"; \
 	read answer; \
 	if [ "$$answer" != yes ]; then echo 'Cancelled. Nothing was deleted.'; exit 1; fi; \
 	uv run offsim backfill --profile small --reset
