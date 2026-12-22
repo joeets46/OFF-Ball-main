@@ -1,12 +1,16 @@
-.PHONY: up down test logs seed install sim-up sim-down sim-logs help
+.PHONY: up down test logs seed install sim-up sim-down sim-logs lake-up lake-down lake-logs help
+
+# The lake images are large, so lake-up never downloads them by itself. On a
+# machine without them, run: make lake-up PULL=missing
+PULL ?= never
 
 # Start PostgreSQL and the API, and wait until both are healthy.
 up:
 	docker compose up -d --build --wait
 
-# Stop everything, the simulator included. The data volume is kept.
+# Stop everything, the simulator and the lake included. The data volumes are kept.
 down:
-	docker compose --profile sim down
+	docker compose --profile sim --profile lake down
 
 test:
 	uv run --extra test pytest
@@ -40,10 +44,22 @@ sim-down:
 sim-logs:
 	docker compose --profile sim logs -f offsim
 
+# Start HDFS and the Hive Metastore, and wait until they are ready. The
+# services are named so that PostgreSQL and the API are not started too.
+lake-up:
+	docker compose --profile lake up -d --pull $(PULL) --wait namenode datanode metastore
+
+# Stop and remove the lake containers only. The files and tables are kept.
+lake-down:
+	docker compose --profile lake rm --stop --force metastore datanode namenode
+
+lake-logs:
+	docker compose --profile lake logs -f namenode datanode metastore
+
 help:
 	@echo "make install    Install the Python tooling and test dependencies"
 	@echo "make up         Start PostgreSQL and the API"
-	@echo "make down       Stop everything, simulator included; data is kept"
+	@echo "make down       Stop everything, simulator and lake included; data is kept"
 	@echo "make logs       Follow the PostgreSQL and API logs"
 	@echo "make test       Run every test"
 	@echo "make sim-up     Run the simulator: 6 events, 5 s apart, then it stops"
@@ -51,4 +67,8 @@ help:
 	@echo "make sim-down   Stop the simulator only"
 	@echo "make sim-logs   Follow the simulator log"
 	@echo "make seed       DELETE everything in offball_sim and rebuild it; asks first"
+	@echo "make lake-up    Start HDFS and the Hive Metastore"
+	@echo "                First time, to download the images: PULL=missing"
+	@echo "make lake-down  Stop HDFS and the Hive Metastore; data is kept"
+	@echo "make lake-logs  Follow the HDFS and Hive Metastore logs"
 	@echo "make help       Show this list"

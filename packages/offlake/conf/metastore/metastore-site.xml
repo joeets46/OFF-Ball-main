@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Replaces the file the image writes at start-up, so everything needed is here. -->
+<configuration>
+  <!-- Embedded Derby, kept on the named volume. This folder is the one place in
+       the image that its non-root user owns, so a new volume there is writable.
+       Derby allows one process at a time: only ever run one metastore. -->
+  <property>
+    <name>javax.jdo.option.ConnectionURL</name>
+    <value>jdbc:derby:;databaseName=/opt/hive/data/warehouse/metastore_db;create=true</value>
+  </property>
+
+  <!-- For tables created without a location. Ours always have one. -->
+  <property>
+    <name>metastore.warehouse.dir</name>
+    <value>hdfs://namenode:8020/lake/warehouse</value>
+  </property>
+
+  <!-- The default needs hive-exec, which the standalone image does not have. -->
+  <property>
+    <name>metastore.expression.proxy</name>
+    <value>org.apache.hadoop.hive.metastore.DefaultPartitionExpressionProxy</value>
+  </property>
+  <!-- The default list has a second task, which needs a YARN class that the
+       image does not have either; with it, no housekeeping starts at all. -->
+  <property>
+    <name>metastore.task.threads.always</name>
+    <value>org.apache.hadoop.hive.metastore.events.EventCleanerTask</value>
+  </property>
+  <property>
+    <name>metastore.event.db.notification.api.auth</name>
+    <value>false</value>
+  </property>
+</configuration>

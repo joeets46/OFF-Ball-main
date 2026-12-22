@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <!-- One DataNode, so one copy of each block. -->
+  <property><name>dfs.replication</name><value>1</value></property>
+  <property><name>dfs.namenode.name.dir</name><value>file:///hadoop/dfs/name</value></property>
+  <property><name>dfs.datanode.data.dir</name><value>file:///hadoop/dfs/data</value></property>
+
+  <!-- Listen on every address inside the container; compose publishes on 127.0.0.1 only. -->
+  <property><name>dfs.namenode.rpc-bind-host</name><value>0.0.0.0</value></property>
+  <property><name>dfs.namenode.http-address</name><value>0.0.0.0:9870</value></property>
+
+  <!-- WebHDFS redirects uploads and downloads to the DataNode by this name. -->
+  <property><name>dfs.datanode.hostname</name><value>datanode</value></property>
+  <property><name>dfs.namenode.datanode.registration.ip-hostname-check</name><value>false</value></property>
+
+  <!-- A local lake with no logins: nothing to check permissions against. -->
+  <property><name>dfs.permissions.enabled</name><value>false</value></property>
+
+  <!-- With one DataNode there is nothing more to wait for once its blocks are known. -->
+  <property><name>dfs.namenode.safemode.extension</name><value>0</value></property>
+</configuration>
