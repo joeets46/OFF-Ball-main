@@ -1,4 +1,5 @@
-.PHONY: up down test logs seed install sim-up sim-down sim-logs lake-up lake-down lake-logs help
+.PHONY: up down test logs seed install sim-up sim-down sim-logs lake-up lake-down lake-logs \
+	lake-build lake-load lake-verify lake-ready help
 
 # The lake images are large, so lake-up never downloads them by itself. On a
 # machine without them, run: make lake-up PULL=missing
@@ -10,7 +11,7 @@ up:
 
 # Stop everything, the simulator and the lake included. The data volumes are kept.
 down:
-	docker compose --profile sim --profile lake down
+	docker compose --profile sim --profile lake --profile lake-etl down
 
 test:
 	uv run --extra test pytest
@@ -56,6 +57,29 @@ lake-down:
 lake-logs:
 	docker compose --profile lake logs -f namenode datanode metastore
 
+# The ETL needs the lake and PostgreSQL. Both profiles, because compose refuses
+# a service whose dependencies are in a profile that is switched off.
+ETL = docker compose --profile lake --profile lake-etl
+
+# Build the ETL image. Needed once, and again when its dependencies change. The
+# source code is mounted, so a code change needs no build.
+lake-build:
+	$(ETL) build offlake
+
+# Replace the lake tables with what offball_sim holds now. Only reads offball_sim.
+lake-load: lake-ready
+	$(ETL) run --rm --no-deps offlake load
+
+# Compare the lake with offball_sim, row by row. Fails if anything differs.
+lake-verify: lake-ready
+	$(ETL) run --rm --no-deps offlake verify
+
+# Checks the image first: without it, `run` would build it without asking.
+# Written for both shells: from PowerShell, make runs its lines with cmd.exe.
+lake-ready:
+	@docker image inspect --format "ETL image found" offball-offlake || (echo ETL image not found. If Docker is running, run: make lake-build && exit 1)
+	$(ETL) up -d --pull $(PULL) --wait postgres namenode datanode metastore
+
 help:
 	@echo "make install    Install the Python tooling and test dependencies"
 	@echo "make up         Start PostgreSQL and the API"
@@ -71,4 +95,7 @@ help:
 	@echo "                First time, to download the images: PULL=missing"
 	@echo "make lake-down  Stop HDFS and the Hive Metastore; data is kept"
 	@echo "make lake-logs  Follow the HDFS and Hive Metastore logs"
+	@echo "make lake-build Build the ETL image: once, or when its dependencies change"
+	@echo "make lake-load  Copy offball_sim to the lake; it is only read"
+	@echo "make lake-verify Compare the lake with offball_sim, row by row"
 	@echo "make help       Show this list"

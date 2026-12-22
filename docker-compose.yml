@@ -210,6 +210,54 @@ services:
       retries: 40
       start_period: 30s
 
+  # Copies the tracking tables to the lake once, then exits. It has a profile
+  # of its own, so starting the lake does not start a load. Run it with
+  # `make lake-load`; by hand it needs both profiles, lake and lake-etl.
+  offlake:
+    profiles: ["lake-etl"]
+    build:
+      context: .
+      dockerfile: packages/offlake/Dockerfile
+    image: offball-offlake
+    # Built here, never downloaded. Build it with `make lake-build`.
+    pull_policy: never
+    # Never restarted: a failed load leaves the old tables readable, and the
+    # reason should be read before trying again.
+    restart: "no"
+    # Python as PID 1 ignores SIGTERM; with an init, stopping is immediate.
+    init: true
+    mem_limit: 768m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      namenode:
+        condition: service_healthy
+      datanode:
+        condition: service_healthy
+      metastore:
+        condition: service_healthy
+    environment:
+      # In-cluster names and ports, not the ones published on 127.0.0.1.
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-offball}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-offball}
+      HDFS_NAMENODE_HOST: namenode
+      HDFS_HTTP_PORT: 9870
+      # Empty: the name `datanode` resolves here, so nothing to translate.
+      HDFS_DATA_PROXY: ""
+      HIVE_METASTORE_HOST: metastore
+      HIVE_METASTORE_PORT: 9083
+      # What to copy, and where to.
+      ETL_SOURCE_DATABASE: ${ETL_SOURCE_DATABASE:-offball_sim}
+      ETL_BATCH_ROWS: ${ETL_BATCH_ROWS:-50000}
+      LAKE_ROOT: ${LAKE_ROOT:-/lake/raw/tracking}
+      HIVE_DATABASE: ${HIVE_DATABASE:-raw_tracking}
+      TZ: UTC
+    volumes:
+      # The code comes from the repository, not from the image.
+      - ./packages/offlake/src:/app/packages/offlake/src:ro
+
 volumes:
   postgres_data:
     name: offball_postgres_data
