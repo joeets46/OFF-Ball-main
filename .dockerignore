@@ -5,6 +5,7 @@
 !uv.lock
 !packages/api
 !packages/offsim
+!packages/offlake
 !models/physical/tracking/ddl
 **/__pycache__
 packages/*/tests

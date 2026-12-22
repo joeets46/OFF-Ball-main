@@ -124,6 +124,146 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-offball}
     command: ["run", "--ticks", "${TICKS:-6}", "--interval", "${INTERVAL:-5}"]
 
+  # The lake: HDFS for the files, Hive Metastore for the table definitions.
+  # The profile keeps all three out of a plain `docker compose up`; start them
+  # with `make lake-up`. Memory is capped because the whole stack has to fit
+  # on a laptop. Not restarted automatically, for the same reason.
+  #
+  # To change the Hadoop version, set both images and a new HDFS_VOLUME_TAG in
+  # .env: each version gets its own volumes, so none is upgraded in place.
+  namenode:
+    profiles: ["lake"]
+    image: ${HADOOP_NAMENODE_IMAGE:-bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8}
+    container_name: offball-namenode
+    hostname: namenode
+    user: root
+    restart: "no"
+    mem_limit: 512m
+    entrypoint: ["bash", "/lake-conf/start-hdfs.sh", "namenode"]
+    environment:
+      HDFS_NAMENODE_OPTS: "-Xmx256m -XX:+UseSerialGC"
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${HDFS_HTTP_PORT:-9870}:9870"
+    volumes:
+      - ./packages/offlake/conf/hadoop:/lake-conf:ro
+      - lake_namenode:/hadoop/dfs/name
+    healthcheck:
+      # Healthy means writable: out of safe mode, with the DataNode registered.
+      test: ["CMD-SHELL", "curl -sf 'http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState' | tr -d ' ' | grep -E 'FSState|NumLiveDataNodes' | tr -d '\\n' | grep -q '\"Operational\".*\"NumLiveDataNodes\":1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  datanode:
+    profiles: ["lake"]
+    image: ${HADOOP_DATANODE_IMAGE:-bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8}
+    container_name: offball-datanode
+    hostname: datanode
+    user: root
+    restart: "no"
+    mem_limit: 512m
+    depends_on:
+      namenode:
+        condition: service_started
+    entrypoint: ["bash", "/lake-conf/start-hdfs.sh", "datanode"]
+    environment:
+      HDFS_DATANODE_OPTS: "-Xmx256m -XX:+UseSerialGC"
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${HDFS_DATA_PORT:-9864}:9864"
+    volumes:
+      - ./packages/offlake/conf/hadoop:/lake-conf:ro
+      - lake_datanode:/hadoop/dfs/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9864/ > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  metastore:
+    profiles: ["lake"]
+    image: apache/hive:standalone-metastore-4.2.1
+    container_name: offball-metastore
+    hostname: metastore
+    restart: "no"
+    mem_limit: 768m
+    depends_on:
+      namenode:
+        condition: service_healthy
+    environment:
+      HIVE_CUSTOM_CONF_DIR: /lake-conf
+      # Comes after the image's own -Xmx1G, and the last one wins.
+      SERVICE_OPTS: "-Xmx384m -XX:+UseSerialGC"
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${HIVE_METASTORE_PORT:-9083}:9083"
+    volumes:
+      - ./packages/offlake/conf/metastore:/lake-conf:ro
+      - lake_metastore:/opt/hive/data/warehouse
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/9083"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 30s
+
+  # Copies the tracking tables to the lake once, then exits. It has a profile
+  # of its own, so starting the lake does not start a load. Run it with
+  # `make lake-load`; by hand it needs both profiles, lake and lake-etl.
+  offlake:
+    profiles: ["lake-etl"]
+    build:
+      context: .
+      dockerfile: packages/offlake/Dockerfile
+    image: offball-offlake
+    # Built here, never downloaded. Build it with `make lake-build`.
+    pull_policy: never
+    # Never restarted: a failed load leaves the old tables readable, and the
+    # reason should be read before trying again.
+    restart: "no"
+    # Python as PID 1 ignores SIGTERM; with an init, stopping is immediate.
+    init: true
+    mem_limit: 768m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      namenode:
+        condition: service_healthy
+      datanode:
+        condition: service_healthy
+      metastore:
+        condition: service_healthy
+    environment:
+      # In-cluster names and ports, not the ones published on 127.0.0.1.
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-offball}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-offball}
+      HDFS_NAMENODE_HOST: namenode
+      HDFS_HTTP_PORT: 9870
+      # Empty: the name `datanode` resolves here, so nothing to translate.
+      HDFS_DATA_PROXY: ""
+      HIVE_METASTORE_HOST: metastore
+      HIVE_METASTORE_PORT: 9083
+      # What to copy, and where to.
+      ETL_SOURCE_DATABASE: ${ETL_SOURCE_DATABASE:-offball_sim}
+      ETL_BATCH_ROWS: ${ETL_BATCH_ROWS:-50000}
+      LAKE_ROOT: ${LAKE_ROOT:-/lake/raw/tracking}
+      HIVE_DATABASE: ${HIVE_DATABASE:-raw_tracking}
+      TZ: UTC
+    volumes:
+      # The code comes from the repository, not from the image.
+      - ./packages/offlake/src:/app/packages/offlake/src:ro
+
 volumes:
   postgres_data:
     name: offball_postgres_data
+  lake_namenode:
+    name: offball_lake_namenode_${HDFS_VOLUME_TAG:-h321}
+  lake_datanode:
+    name: offball_lake_datanode_${HDFS_VOLUME_TAG:-h321}
+  lake_metastore:
+    name: offball_lake_metastore

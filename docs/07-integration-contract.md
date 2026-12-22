@@ -2,7 +2,8 @@
 
 What a pipeline reading this source tier has to handle. Not pipeline code —
 the contract the pipeline has to satisfy, and the properties of the source
-model that make each requirement unavoidable.
+model that make each requirement unavoidable. One pipeline exists, for
+`tracking` only: see [the end of this page](#what-this-repository-does-not-provide).
 
 ## The five hard problems
 
@@ -302,6 +303,17 @@ up means nobody created next month's partitions.
 
 ## What this repository does not provide
 
-No pipeline code, no orchestration, no Delta or DLT definitions, no synthetic
-data at volume. The contract is specified; the implementation is deliberately
-out of scope.
+No pipeline into the target model, no orchestration, no Delta or DLT
+definitions, no synthetic data at volume. The contract is specified; the
+implementation is deliberately out of scope.
+
+The one exception is [offlake](../packages/offlake/), which copies the
+`tracking` tables unchanged to Parquet on HDFS. How it meets this contract:
+
+- **Deletes:** every load copies whole tables, so a deleted row is gone from the
+  lake after the next load. It does not read `_change_log`.
+- **Replay:** a load replaces the previous one, so running it twice creates no
+  duplicates.
+- **Not handled:** it copies coordinates, frame rates and superseded captures as
+  they are. Whatever reads the lake still has to apply the `tracking` rules
+  above, `is_current AND is_primary` included.
