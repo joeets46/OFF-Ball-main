@@ -70,11 +70,9 @@ def plant(world: World, match: Match) -> list[OffBallAction]:
 def redeliver(sink, world: World, match: Match) -> int:
     """Deliver ``match`` again as a new capture version. Returns the new version."""
     version = sink.max_delivery_version(match.match_id) + 1
-    sink.supersede_captures(match.match_id)
-    for capture in world.captures(match, delivery_version=version):
-        sink.write_recording(world.record(capture))
+    captures = world.captures(match, delivery_version=version)
     # The actions stay as detected; only the frames they point at move.
-    sink.relink_actions(match.match_id)
+    sink.redeliver(match.match_id, (world.record(c) for c in captures))
     return version
 
 

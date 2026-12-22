@@ -1,4 +1,6 @@
-# PostgreSQL 18 for loading and testing the source OLTP model.
+# PostgreSQL 18 for loading and testing the source OLTP model, the read-only
+# API over the simulated data, and the simulator that adds to that data.
+# PostgreSQL and the API listen on 127.0.0.1 only; the simulator has no port.
 #
 #   docker compose up -d
 #   docker compose logs -f postgres     # watch startup
@@ -35,7 +37,9 @@ services:
       # blank-padded CHAR business keys.
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
     ports:
-      - "${POSTGRES_PORT:-55432}:5432"
+      # IPv4 loopback only. Connect to 127.0.0.1, not localhost: on Windows
+      # localhost tries ::1 first, and libpq can stall for minutes on it.
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
     volumes:
       # PostgreSQL 18 changed this. The image now expects a single mount at
       # /var/lib/postgresql and places the cluster in a version-specific
@@ -70,6 +74,55 @@ services:
       - maintenance_work_mem=256MB
       - -c
       - max_locks_per_transaction=512
+
+  api:
+    build:
+      context: .
+      dockerfile: packages/api/Dockerfile
+    container_name: offball-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-offball}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-offball}
+      API_DATABASE: offball_sim
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      # Checks that the server answers, not /health: that is 503 until
+      # offball_sim exists, and `make up` has to succeed before `make seed`.
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # Acts like a live vendor against offball_sim: a few events, then it exits.
+  # The profile keeps it out of a plain `docker compose up`. It only ever runs
+  # `offsim run`, which adds to existing data and never resets the database.
+  offsim:
+    profiles: ["sim"]
+    build:
+      context: .
+      dockerfile: packages/offsim/Dockerfile
+    container_name: offball-offsim
+    # Never restarted: each restart would write another set of deliveries.
+    restart: "no"
+    # Python as PID 1 ignores SIGTERM; with an init, stopping is immediate.
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-offball}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-offball}
+    command: ["run", "--ticks", "${TICKS:-6}", "--interval", "${INTERVAL:-5}"]
 
 volumes:
   postgres_data:

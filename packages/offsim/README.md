@@ -17,6 +17,8 @@ uv run offsim validate                           # 4 business checks + DQ checks
 uv run offsim run --ticks 6 --interval 5         # act like a live vendor
 ```
 
+`make sim-up` runs that last command in Docker, as the `offsim` compose service.
+
 | Profile | Matches | Periods | Positions |
 |---|--:|---|--:|
 | `small` | 2 | 2 × 5 min | ~0.8 million |

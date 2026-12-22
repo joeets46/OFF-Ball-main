@@ -22,6 +22,10 @@ class PostgresSink:
         self._type_ids: dict[str, int] | None = None
         self._zone_ids: dict[str, int] | None = None
 
+    def transaction(self):
+        """Group several writes into one transaction; each write's own nests inside."""
+        return self.conn.transaction()
+
     # -- masters ------------------------------------------------------------
 
     def write_masters(self, world: World) -> None:
@@ -93,6 +97,9 @@ class PostgresSink:
                 FROM _offsim_position s
                 JOIN tracking.frame f
                   ON f.capture_id = %s AND f.frame_number = s.frame_number""", [capture_id])
+            # Not left to ON COMMIT: inside a caller's transaction, a re-delivery,
+            # the next capture would create the table before the commit drops it.
+            cur.execute("DROP TABLE _offsim_position")
         return capture_id
 
     # -- off-ball actions ---------------------------------------------------
@@ -152,6 +159,15 @@ class PostgresSink:
         with self.conn.transaction():
             self.conn.execute("UPDATE tracking.capture SET is_current = FALSE "
                               "WHERE match_id = %s AND is_current", [match_id])
+
+    def redeliver(self, match_id: int, recordings: Iterable[Recording]) -> None:
+        """Supersede a match's captures, write ``recordings`` and relink its actions
+        in one transaction, so a failed write leaves the old captures current."""
+        with self.conn.transaction():
+            self.supersede_captures(match_id)
+            for recording in recordings:
+                self.write_recording(recording)
+            self.relink_actions(match_id)
 
     def relink_actions(self, match_id: int) -> None:
         """Point a match's actions and zones at the same frame numbers in its

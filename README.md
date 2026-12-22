@@ -36,6 +36,7 @@ then reviewing the result by hand. The measurement lives in
 | **Physical (target)** | [target/](target/) | The upstream Silver-layer model as a constraint on the sources — copied verbatim to [source/mvm/](source/mvm/), documented here, not re-modeled |
 | **Mapping** | [mapping/](mapping/) | Table-level for all 153 in-scope tables, column-level for the key ones, plus the 47 excluded |
 | **Dictionary** | [dictionary/](dictionary/) | Every OLTP table and column with its description, generated from the live database |
+| **Simulated data** | [packages/offsim/](packages/offsim/) | Seeded fake data for the `tracking` schema, written to its own `offball_sim` database |
 | **Docs** | [docs/](docs/) | Conventions, the eleven systems, the scope boundary, the ingestion contract |
 
 ## The numbers
@@ -56,6 +57,21 @@ figures are measured from a fresh load, partitions included — see
 | Shared `DOMAIN` types | 55, derived from the model's own regex metadata |
 | Indexes | 1,328 |
 
+## Quick start
+
+The API over the simulated data. Requires [uv](https://docs.astral.sh/uv/),
+Docker and make.
+
+```bash
+make install    # 1. Python tooling and test dependencies
+make up         # 2. PostgreSQL and the API
+make seed       # 3. First setup only: DELETES all existing data in offball_sim
+curl http://127.0.0.1:8000/matches    # 4. Should list two matches
+```
+
+`make seed` asks you to type `yes` before it deletes anything. Skip it once you
+have data. To load the full source model instead, see below.
+
 ## Running it
 
 Requires [uv](https://docs.astral.sh/uv/) and Docker.
@@ -64,11 +80,11 @@ Requires [uv](https://docs.astral.sh/uv/) and Docker.
 # 1. Install the tooling (creates .venv)
 uv sync --extra test
 
-# 2. Start PostgreSQL 18 on localhost:55432
+# 2. Start PostgreSQL 18 on 127.0.0.1:55432
 docker compose up -d
 
 # 3. Load the whole model
-psql "postgresql://offball:offball@localhost:55432/offball" \
+psql "postgresql://offball:offball@127.0.0.1:55432/offball" \
      -v ON_ERROR_STOP=1 -f models/physical/sql/00_create_all.sql
 
 # 4. Verify
@@ -84,6 +100,61 @@ bash tools/load.sh tm_axs     # just one
 
 Copy `.env.example` to `.env` to change ports or credentials. The compose file
 reads it; nothing in the repository contains a real secret.
+
+The load gives you structure, not rows. For data to look at,
+[offsim](packages/offsim/) builds a seeded football world for `tracking` —
+clubs, squads, fixtures, every player 25 times a second — and writes it to its
+own `offball_sim` database, never to `offball`:
+
+```bash
+uv run offsim backfill --profile small --reset   # ~0.8 million positions
+uv run offsim validate                           # business checks + DQ checks
+```
+
+The other ten schemas have no generator. Profiles, and the traps planted in the
+data on purpose, are in [packages/offsim/README.md](packages/offsim/README.md).
+
+> **Warning:** `--reset` drops and recreates the whole `offball_sim` database.
+> Everything already in it is deleted, without a prompt. `make seed` runs the
+> backfill with `--reset` too, but asks you to type `yes` first.
+
+### Make commands
+
+| Command | What it does |
+|---|---|
+| `make install` | Install the Python tooling and test dependencies |
+| `make up` | Build and start PostgreSQL and the API, and wait until both are healthy |
+| `make down` | Stop everything, the simulator included; the data is kept |
+| `make test` | Run every test. They use their own databases, never `offball` or `offball_sim` |
+| `make logs` | Follow the PostgreSQL and API logs |
+| `make sim-up` | Run the simulator in Docker: 6 events, 5 seconds apart, then it stops |
+| `make sim-down` | Stop the simulator only |
+| `make sim-logs` | Follow the simulator log |
+| `make seed` | **Deletes everything in `offball_sim`**, after you type `yes`, then fills it with the `small` profile |
+| `make help` | List these commands |
+
+The simulator never starts with `make up` and never resets the database. It
+needs seeded data, and changes it: matches are delivered and re-delivered, and
+a model re-run replaces detected actions. Every event stores a match's frames
+again, so the database grows with each run. Set the length with
+`make sim-up TICKS=20 INTERVAL=10`.
+
+### The API
+
+[packages/api/](packages/api/) is a small read-only API over `offball_sim`, at
+<http://127.0.0.1:8000> (interactive docs at `/docs`). On a fresh setup, run
+`make up` and then `make seed`; until then the endpoints answer 503.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /health` | Whether the API can reach the database and its tables are there |
+| `GET /matches` | Teams, kickoff and pitch size |
+| `GET /matches/{match_id}/off-ball-actions` | Off-ball actions in order; page with `limit` (1–200, default 50) and `offset` |
+| `GET /matches/{match_id}/zone-summary` | Actions that passed through each pitch zone. Zones overlap, so the counts exceed the number of actions |
+| `GET /off-ball-action-types` | The action vocabulary and its phase of play |
+
+No endpoint returns player names, ids or shirt numbers. The API has no
+authentication, so it and PostgreSQL are published on `127.0.0.1` only.
 
 ## Regenerating the derived artifacts
 
@@ -194,6 +265,8 @@ dictionary/        GENERATED data dictionary
 docs/              conventions, source systems, scope boundary, ingestion contract
 target/            upstream model documented as a constraint on the sources
 tools/             Python package: derivation, generation, assertions
+packages/offsim/   seeded fake data for tracking, with its own tests
+packages/api/      read-only REST API over the simulated data, with its own tests
 tests/             pytest: schemas load, every table has a PK, mapping is complete
 ```
 
@@ -224,4 +297,6 @@ matter most when reading the DDL:
 ## Out of scope
 
 The 47 excluded tables, the ECM (473-table) variant, the 130 upstream metric
-views, Delta/DLT pipeline code, and synthetic data generation.
+views, Delta/DLT pipeline code, and synthetic data for the ten systems the
+upstream model names. The one generator, [offsim](packages/offsim/), covers
+`tracking` only.

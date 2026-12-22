@@ -18,8 +18,9 @@ from offsim.cli import main as cli_main
 from offsim.config import database_url
 from offsim.dq import DQ_CHECKS, change_log_summary, run_dq_checks
 from offsim.lifecycle import redeliver, rerun_detection
+from offsim.rng import rng_for
 from offsim.sink import PostgresSink
-from offsim.stream import run_stream
+from offsim.stream import next_event, run_stream
 from offsim.validate import BUSINESS_CHECKS, run_business_checks
 
 pytestmark = pytest.mark.database
@@ -151,9 +152,10 @@ def test_action_on_another_capture_of_its_match_fails_dq(sim):
 
 # -- lifecycle -----------------------------------------------------------------
 
-def test_redelivery_keeps_one_current_capture(sim):
+@pytest.mark.parametrize("index", [0, 1], ids=["optical only", "with gps"])
+def test_redelivery_keeps_one_current_capture(sim, index):
     conn, world, sink, _ = sim
-    match = world.matches[0]
+    match = world.matches[index]
     before = _count(conn, "capture", f"match_id = {match.match_id}")
     assert redeliver(sink, world, match) == 2
     assert _count(conn, "capture", f"match_id = {match.match_id}") == before * 2
@@ -161,6 +163,33 @@ def test_redelivery_keeps_one_current_capture(sim):
                   f"match_id = {match.match_id} AND is_current AND delivery_version = 1") == 0
     assert _failing(conn) == set()
     assert _dq_failing(conn) == set(), "actions follow the match to its new capture"
+
+
+def test_failed_redelivery_keeps_the_old_captures(sim, monkeypatch):
+    """Supersede, write and relink are one transaction: a write that fails
+    halfway leaves the old captures current and the new ones unwritten."""
+    conn, world, sink, _ = sim
+    match = world.matches[1]
+    assert len(world.captures(match)) == 2, "fail on the GPS capture, after the optical one"
+    where = f"match_id = {match.match_id}"
+    before = _count(conn, "capture", where)
+    current_before = _count(conn, "capture", f"{where} AND is_current")
+    write = sink.write_recording
+    written = []
+
+    def fail_on_second(recording):
+        if written:
+            raise RuntimeError("write failed")
+        written.append(write(recording))
+
+    monkeypatch.setattr(sink, "write_recording", fail_on_second)
+    with pytest.raises(RuntimeError):
+        redeliver(sink, world, match)
+    assert written
+    assert _count(conn, "capture", where) == before
+    assert _count(conn, "capture", f"{where} AND is_current") == current_before
+    assert _failing(conn) == set()
+    assert _dq_failing(conn) == set()
 
 
 def test_model_rerun_really_deletes(sim):
@@ -194,6 +223,41 @@ def test_failed_model_rerun_keeps_the_old_actions(sim, monkeypatch):
     assert before > 0
     assert _count(conn, "off_ball_action", model) == before
     assert change_log_summary(conn).get("off_ball_action", 0) == logged_before
+
+
+@pytest.mark.parametrize("step", ["write_recording", "write_actions"])
+def test_interrupted_delivery_leaves_nothing_behind(sim, make_world, tiny, monkeypatch, step):
+    """A delivery is one transaction. Interrupted after the match row, or after
+    its captures, it leaves no rows, so the match is still pending and the next
+    delivery writes it whole."""
+    conn, _, sink, _ = sim
+    season = make_world(dataclasses.replace(tiny, matches=12))
+    match = next(m for m in season.matches if m.match_id not in sink.delivered_match_ids())
+    # A tick key whose roll -- the stream's first draw -- picks a delivery.
+    key = next(k for k in ((n, 0) for n in range(1000))
+               if rng_for(season.seed, "stream", k).random() < 0.5)
+    tables = ("match", "match_squad", "capture", "capture_period", "frame",
+              "player_frame_position", "off_ball_action", "off_ball_action_zone")
+    before = {t: _count(conn, t) for t in tables}
+    reached = []
+
+    def interrupt(*args):
+        reached.append(_count(conn, "match", f"match_id = {match.match_id}"))
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sink, step, interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            next_event(season, sink, key)
+    assert reached == [1], "interrupted with the match row already written"
+    assert {t: _count(conn, t) for t in tables} == before
+    assert _failing(conn) == set()
+
+    event = next_event(season, sink, key)
+    assert (event.kind, event.match_id) == ("deliver", match.match_id)
+    assert _count(conn, "capture", f"match_id = {match.match_id}") == len(season.captures(match))
+    assert _failing(conn) == set()
+    assert _dq_failing(conn) == set()
 
 
 def test_stream_keeps_every_check_passing(sim, make_world, tiny):

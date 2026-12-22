@@ -58,7 +58,7 @@ _load_dotenv()
 
 
 def _dsn(database: str | None = None) -> str:
-    host = os.environ.get("POSTGRES_HOST", "localhost")
+    host = os.environ.get("POSTGRES_HOST", "127.0.0.1")
     port = os.environ.get("POSTGRES_PORT", "55432")
     user = os.environ.get("POSTGRES_USER", "offball")
     password = os.environ.get("POSTGRES_PASSWORD", "offball")

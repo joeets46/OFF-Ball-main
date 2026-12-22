@@ -65,7 +65,7 @@ def database_url(database: str = SIM_DATABASE) -> str:
     values.update({k: v for k, v in os.environ.items() if k.startswith("POSTGRES_")})
     user = values.get("POSTGRES_USER", "offball")
     password = values.get("POSTGRES_PASSWORD", "offball")
-    host = values.get("POSTGRES_HOST", "localhost")
+    host = values.get("POSTGRES_HOST", "127.0.0.1")
     port = values.get("POSTGRES_PORT", "55432")
     return f"postgresql://{user}:{password}@{host}:{port}/{database}"
 

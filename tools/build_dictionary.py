@@ -52,7 +52,7 @@ def _dsn() -> str:
                 os.environ.setdefault(key.strip(), value.strip())
     if os.environ.get("DATABASE_URL"):
         return os.environ["DATABASE_URL"]
-    host = os.environ.get("POSTGRES_HOST", "localhost")
+    host = os.environ.get("POSTGRES_HOST", "127.0.0.1")
     port = os.environ.get("POSTGRES_PORT", "55432")
     user = os.environ.get("POSTGRES_USER", "offball")
     password = os.environ.get("POSTGRES_PASSWORD", "offball")

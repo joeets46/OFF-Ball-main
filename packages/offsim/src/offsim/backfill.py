@@ -8,12 +8,13 @@ the current schema.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit, urlunsplit
 
-from .config import SIM_DATABASE, Profile, repo_root, tracking_ddl_dir
+from .config import SIM_DATABASE, Profile, database_url, repo_root, tracking_ddl_dir
 from .lifecycle import detect
 from .scenarios import DEFAULT_SCENARIOS
 from .sink import FileSink, PostgresSink
@@ -66,7 +67,7 @@ def run_backfill(profile: Profile, seed: int, url: str, reset: bool,
     import psycopg
 
     if reset:
-        log(f"resetting database {_dbname(url)}")
+        log(f"resetting database {reset_target(url)}")
         reset_database(url)
     with psycopg.connect(url, autocommit=True) as conn:
         if conn.execute("SELECT count(*) FROM tracking.match").fetchone()[0]:
@@ -79,14 +80,25 @@ def run_backfill(profile: Profile, seed: int, url: str, reset: bool,
     return summary
 
 
+def reset_target(url: str | None = None) -> str:
+    """The name of the database ``--reset`` would drop, for `make seed` to show.
+
+    Also the guard that keeps --reset away from a working database. The refusal
+    does not repeat the value: a connection string that is not a URL parses as
+    one long name, password included.
+    """
+    name = _dbname(url or database_url())
+    if not re.fullmatch(rf"{SIM_DATABASE}[\w-]*", name):
+        raise SystemExit("refusing to reset: the connection URL must end in the name "
+                         f"of an {SIM_DATABASE}* database")
+    return name
+
+
 def reset_database(url: str) -> None:
     """Drop and recreate the simulation database, then load common + tracking."""
     import psycopg
 
-    name = _dbname(url)
-    if not name.startswith(SIM_DATABASE):
-        # The guard that keeps --reset away from a working database.
-        raise SystemExit(f"refusing to reset {name!r}: only {SIM_DATABASE}* databases")
+    name = reset_target(url)
     admin = urlunsplit(urlsplit(url)._replace(path="/postgres"))
     with psycopg.connect(admin, autocommit=True) as conn:
         conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
