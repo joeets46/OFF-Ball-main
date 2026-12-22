@@ -24,6 +24,7 @@ from offsim.world import build_world
 pytestmark = pytest.mark.database
 
 TEST_DATABASE = "offball_sim_api_test"
+EMPTY_DATABASE = "offball_sim_api_empty_test"
 
 
 @pytest.fixture(scope="module")
@@ -72,6 +73,29 @@ def test_missing_database_is_503_without_connection_details(client, monkeypatch)
         assert response.status_code == 503
         assert response.json()["database"] == "unavailable"
         assert "does_not_exist" not in response.text
+
+
+@pytest.fixture
+def empty_database(database):
+    """A database with no tables, as an interrupted `make seed` can leave it."""
+    with psycopg.connect(database_url("postgres"), autocommit=True) as admin:
+        admin.execute(f'DROP DATABASE IF EXISTS "{EMPTY_DATABASE}" WITH (FORCE)')
+        admin.execute(f'CREATE DATABASE "{EMPTY_DATABASE}"')
+        yield EMPTY_DATABASE
+        admin.execute(f'DROP DATABASE IF EXISTS "{EMPTY_DATABASE}" WITH (FORCE)')
+
+
+@pytest.mark.parametrize("path", [
+    "/health", "/matches", "/matches/700001/off-ball-actions",
+    "/matches/700001/zone-summary", "/off-ball-action-types"])
+def test_database_without_tables_is_503(client, empty_database, monkeypatch, path):
+    monkeypatch.setenv("API_DATABASE", empty_database)
+    # Without this the test client re-raises the error instead of answering 500.
+    response = TestClient(app, raise_server_exceptions=False).get(path)
+    assert response.status_code == 503
+    assert response.json()["database"] == "unavailable"
+    assert "make seed" in response.json()["detail"]
+    assert "tracking" not in response.text
 
 
 def test_matches(client, database):

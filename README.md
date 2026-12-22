@@ -147,7 +147,7 @@ again, so the database grows with each run. Set the length with
 
 | Endpoint | Returns |
 |---|---|
-| `GET /health` | Whether the API can reach the database |
+| `GET /health` | Whether the API can reach the database and its tables are there |
 | `GET /matches` | Teams, kickoff and pitch size |
 | `GET /matches/{match_id}/off-ball-actions` | Off-ball actions in order; page with `limit` (1–200, default 50) and `offset` |
 | `GET /matches/{match_id}/zone-summary` | Actions that passed through each pitch zone. Zones overlap, so the counts exceed the number of actions |

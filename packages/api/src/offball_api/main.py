@@ -67,12 +67,14 @@ class ZoneCount(BaseModel):
     action_count: int
 
 
+# UndefinedTable: the database exists but was never seeded, or not completely.
+@app.exception_handler(psycopg.errors.UndefinedTable)
 @app.exception_handler(psycopg.OperationalError)
-def database_unavailable(request: Request, exc: psycopg.OperationalError) -> JSONResponse:
+def database_unavailable(request: Request, exc: psycopg.Error) -> JSONResponse:
     # The driver's message names the host and user, so it stays out of the response.
     return JSONResponse(status_code=503, content={
         "status": "error", "database": "unavailable",
-        "detail": "Database unavailable. On a fresh setup, run `make seed` first."})
+        "detail": "Database unavailable or not set up. On a fresh setup, run `make seed` first."})
 
 
 def _require_match(conn: psycopg.Connection, match_id: int) -> None:
@@ -83,7 +85,8 @@ def _require_match(conn: psycopg.Connection, match_id: int) -> None:
 
 @app.get("/health")
 def health(conn: Conn) -> Health:
-    conn.execute("SELECT 1")
+    # Reads a real table, so a database without the tables is not "ok".
+    conn.execute("SELECT 1 FROM tracking.match LIMIT 1")
     return Health(status="ok", database="ok")
 
 
