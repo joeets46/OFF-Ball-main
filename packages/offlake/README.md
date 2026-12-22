@@ -64,11 +64,6 @@ The first build downloads about 90 MB, and the lake images are about 1 GB.
 differences and fails. It compares with PostgreSQL as it is *now*, so differences
 are expected if the simulator has run since the last load.
 
-**"ETL image not found", but you have built it?** Docker Desktop was asleep: it
-stops its engine after a few idle minutes, and then answers this check wrongly.
-Run `make lake-build` again. It wakes Docker and takes a few seconds, because
-everything is cached.
-
 ## Memory
 
 Measured with `docker stats` on 22 December 2026, on a laptop where Docker had
