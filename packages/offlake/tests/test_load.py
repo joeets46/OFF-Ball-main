@@ -32,7 +32,7 @@ class Lake:
         for location in sorted(self.metastore.locations(table)):
             files = list(self.hdfs.path(location.removeprefix(CONFIG.lake_fs)).iterdir())
             assert files, f"{location} is empty"
-            found += [i for f in files for i in pq.read_table(f)["id"].to_pylist()]
+            found += [i for f in files for i in pq.read_table(f).column(0).to_pylist()]
         return sorted(found)
 
     def everything(self):
@@ -65,7 +65,7 @@ def test_the_next_load_can_read_what_the_last_one_was(lake):
 def test_files_hold_only_source_columns_one_row_group_per_batch(lake):
     lake.load()
     file = pq.ParquetFile(lake.folder(f"frame/part_capture_id=7/{RUN_1}/part-00000.parquet"))
-    assert file.schema_arrow.names == ["id", "code"]
+    assert file.schema_arrow.names == ["frame_id", "code"]
     whole = pq.ParquetFile(lake.folder(f"match/{RUN_1}/part-00000.parquet")).metadata
     assert [whole.row_group(i).num_rows for i in range(whole.num_row_groups)] == [2, 1]
 

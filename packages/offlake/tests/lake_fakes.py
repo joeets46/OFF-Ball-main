@@ -100,6 +100,13 @@ class LocalHdfs:
         folder = self.path(path)
         return sorted(p.name for p in folder.iterdir() if p.is_dir()) if folder.exists() else []
 
+    def files(self, path):
+        folder = self.path(path)
+        return sorted(p.name for p in folder.iterdir() if p.is_file()) if folder.exists() else []
+
+    def open(self, path):
+        return self.path(path).open("rb")
+
     def is_empty(self, path):
         return not any(self.path(path).iterdir())
 
@@ -108,15 +115,17 @@ class LocalHdfs:
 
 
 class FakeSource:
-    """Every table has an id and a text column; ``rows[table][partition]`` lists the ids."""
+    """Every table has its key columns and a text; ``rows[table][partition]`` lists the ids.
 
-    COLUMNS = (Column("id", lake_type("bigint")), Column("code", lake_type("uuid")))
+    One id fills all key columns of its row, and the text is ``text`` plus the id.
+    """
 
     def __init__(self):
         self.moment = datetime(2026, 12, 22, 10, 0, 0, 123456, tzinfo=timezone.utc)
         self.rows = {t.name: {None: [1, 2, 3]} if t.partition is None else {7: [1, 2], 8: [3]}
                      for t in TABLES}
         self.lost_in_join = {}
+        self.text = "u"
 
     def later(self):
         self.moment += timedelta(minutes=1)
@@ -126,10 +135,11 @@ class FakeSource:
         return self.moment, 4242
 
     def columns(self, table):
-        return self.COLUMNS
+        return (*(Column(k, lake_type("bigint")) for k in table.key),
+                Column("code", lake_type("uuid")))
 
     def arrow_schema(self, table):
-        return pa.schema([(c.name, c.type.arrow) for c in self.COLUMNS])
+        return pa.schema([(c.name, c.type.arrow) for c in self.columns(table)])
 
     def partition_values(self, table):
         return sorted(self.rows[table.name])
@@ -141,4 +151,5 @@ class FakeSource:
     def read(self, table, value=None):
         ids = self.rows[table.name][value]
         for i in range(0, len(ids), 2):
-            yield to_batch([(n, f"u{n}") for n in ids[i:i + 2]], self.arrow_schema(table))
+            yield to_batch([(*[n] * len(table.key), f"{self.text}{n}") for n in ids[i:i + 2]],
+                           self.arrow_schema(table))

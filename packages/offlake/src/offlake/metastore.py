@@ -48,6 +48,15 @@ class TableVersion:
 
 
 @dataclass(frozen=True)
+class Published:
+    """What a Hive table is now."""
+    columns: tuple[tuple[str, str], ...]
+    properties: Mapping[str, str]
+    #: The folder of each partition, or of the whole table under None.
+    folders: Mapping[int | None, str]
+
+
+@dataclass(frozen=True)
 class Changes:
     add: list[int]
     switch: list[int]
@@ -142,14 +151,20 @@ class Metastore:
         return {int(p.values[0]): p.sd.location
                 for p in self._client.get_partitions(self._database, table, -1)}
 
-    def locations(self, table: str) -> set[str]:
-        """Every folder the table reads from. Anything else may be deleted."""
+    def published(self, table: str) -> Published | None:
+        """The table as a reader of Hive sees it, or None when there is none."""
         found = self._get(table)
         if found is None:
-            return set()
-        if found.partitionKeys:
-            return set(self.partitions(table).values())
-        return {found.sd.location}
+            return None
+        return Published(
+            columns=tuple((c.name, c.type) for c in found.sd.cols),
+            properties=found.parameters,
+            folders=self.partitions(table) if found.partitionKeys else {None: found.sd.location})
+
+    def locations(self, table: str) -> set[str]:
+        """Every folder the table reads from. Anything else may be deleted."""
+        found = self.published(table)
+        return set() if found is None else set(found.folders.values())
 
     def _get(self, table: str) -> Table | None:
         try:

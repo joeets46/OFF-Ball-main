@@ -58,4 +58,5 @@ testpaths = ["tests", "packages/offsim/tests", "packages/api/tests", "packages/o
 addopts = "-ra --strict-markers"
 markers = [
     "database: requires a live PostgreSQL 18 (docker compose up -d)",
+    "lake: requires HDFS and the Hive Metastore too (make lake-up)",
 ]

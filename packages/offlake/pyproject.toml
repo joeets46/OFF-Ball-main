@@ -12,6 +12,9 @@ dependencies = [
     "requests>=2.32",
 ]
 
+[project.scripts]
+offlake = "offlake.cli:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

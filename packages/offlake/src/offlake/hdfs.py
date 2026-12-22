@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import BinaryIO
 
 import fsspec
 import requests
@@ -64,11 +65,21 @@ class Hdfs:
 
     def folders(self, path: str) -> list[str]:
         """The names of the folders in ``path``; none when it does not exist."""
+        return self._names(path, "directory")
+
+    def files(self, path: str) -> list[str]:
+        """The names of the files in ``path``; none when it does not exist."""
+        return self._names(path, "file")
+
+    def open(self, path: str) -> BinaryIO:
+        return self._fs.open(path, "rb")
+
+    def _names(self, path: str, kind: str) -> list[str]:
         try:
             entries = self._fs.ls(path, detail=True)
         except FileNotFoundError:
             return []
-        return [e["name"].rsplit("/", 1)[1] for e in entries if e["type"] == "directory"]
+        return [e["name"].rsplit("/", 1)[1] for e in entries if e["type"] == kind]
 
     def is_empty(self, path: str) -> bool:
         return not self._fs.ls(path)

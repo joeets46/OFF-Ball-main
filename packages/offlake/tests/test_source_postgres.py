@@ -4,49 +4,17 @@ Skipped, not failed, when the database is not running. Never uses offball_sim.
 """
 
 import dataclasses
-from urllib.parse import urlsplit
 
 import pyarrow as pa
 import pytest
 
-from offlake.config import Config
 from offlake.source import SourceError, open_source
 from offlake.tables import TABLES
-from offsim.backfill import backfill, reset_database
-from offsim.config import PROFILES, database_url
-from offsim.scenarios import DEFAULT_SCENARIOS
-from offsim.sink import PostgresSink
-from offsim.world import build_world
 
 psycopg = pytest.importorskip("psycopg")
 pytestmark = pytest.mark.database
 
-TEST_DATABASE = "offball_sim_lake_test"
-TINY = dataclasses.replace(PROFILES["small"], name="tiny", period_minutes=0.2)
 BY_NAME = {t.name: t for t in TABLES}
-
-
-@pytest.fixture(scope="module")
-def db():
-    """A freshly filled test database: its settings, and a connection that may write."""
-    try:
-        psycopg.connect(database_url("postgres"), connect_timeout=3).close()
-    except Exception as exc:  # noqa: BLE001 - any connection problem means skip
-        pytest.skip(f"PostgreSQL not reachable ({exc.__class__.__name__})")
-    url = database_url(TEST_DATABASE)
-    reset_database(url)
-    parts = urlsplit(url)
-    config = Config.from_env({
-        "POSTGRES_HOST": parts.hostname, "POSTGRES_PORT": str(parts.port),
-        "POSTGRES_USER": parts.username, "POSTGRES_PASSWORD": parts.password,
-        "ETL_SOURCE_DATABASE": TEST_DATABASE, "ETL_BATCH_ROWS": "1000"})
-    with psycopg.connect(url, autocommit=True) as conn:
-        with pytest.raises(SourceError, match="no matches"), open_source(config):
-            pass
-        backfill(build_world(TINY, 7, DEFAULT_SCENARIOS), PostgresSink(conn), log=lambda _: None)
-        yield config, conn
-    with psycopg.connect(database_url("postgres"), autocommit=True) as admin:
-        admin.execute(f'DROP DATABASE IF EXISTS "{TEST_DATABASE}" WITH (FORCE)')
 
 
 def _read(source, table) -> pa.Table:

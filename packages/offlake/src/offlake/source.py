@@ -119,8 +119,9 @@ def to_batch(rows: Sequence[tuple], schema: pa.Schema) -> pa.RecordBatch:
 def open_source(config: Config) -> Iterator[Source]:
     """Open one read-only snapshot, so that all tables show the same moment.
 
-    It also holds a lock until it closes, so two loads cannot run together.
-    Everything a load does must therefore happen inside this block.
+    It also holds a lock until it closes, so two loads cannot run together, and
+    no load can delete files while they are being verified. Everything a load or
+    verify does must therefore happen inside this block.
     """
     try:
         conn = psycopg.connect(
@@ -140,7 +141,7 @@ def open_source(config: Config) -> Iterator[Source]:
                               f"({', '.join(missing)}): run `make seed` first")
         conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(READ_ROLE)))
         if not conn.execute("SELECT pg_try_advisory_xact_lock(%s)", [_LOCK_KEY]).fetchone()[0]:
-            raise SourceError("another load is already running")
+            raise SourceError("another load or verify is already running")
         # An empty source would replace a full lake with nothing.
         if not conn.execute("SELECT EXISTS (SELECT 1 FROM tracking.match)").fetchone()[0]:
             raise SourceError(f"{config.source_database} holds no matches: run `make seed` first")
