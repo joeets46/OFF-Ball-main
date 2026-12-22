@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Replaces the image's own hive-site.xml, so everything needed is here. -->
+<configuration>
+  <!-- The tables come from the shared metastore, never from a local one. -->
+  <property>
+    <name>hive.metastore.uris</name>
+    <value>thrift://metastore:9083</value>
+  </property>
+
+  <!-- Queries run inside HiveServer2 itself, one task at a time: there is no
+       YARN cluster to send them to. -->
+  <property>
+    <name>tez.local.mode</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>mapreduce.framework.name</name>
+    <value>local</value>
+  </property>
+  <property>
+    <name>tez.runtime.optimize.local.fetch</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>hive.exec.submit.local.task.via.child</name>
+    <value>false</value>
+  </property>
+
+  <!-- Memory for one task. The defaults assume a container of its own. -->
+  <property>
+    <name>hive.tez.container.size</name>
+    <value>512</value>
+  </property>
+  <property>
+    <name>tez.runtime.io.sort.mb</name>
+    <value>64</value>
+  </property>
+
+  <!-- Temporary files stay in the container, not in HDFS. -->
+  <property>
+    <name>hive.exec.scratchdir</name>
+    <value>/opt/hive/scratch_dir</value>
+  </property>
+  <property>
+    <name>hive.user.install.directory</name>
+    <value>/opt/hive/install_dir</value>
+  </property>
+
+  <!-- Run as the container's user, whatever name the client gives. -->
+  <property>
+    <name>hive.server2.enable.doAs</name>
+    <value>false</value>
+  </property>
+
+  <!-- The timestamps in the lake are UTC. Show them unchanged. -->
+  <property>
+    <name>hive.local.time.zone</name>
+    <value>UTC</value>
+  </property>
+
+  <property>
+    <name>hive.tez.exec.inplace.progress</name>
+    <value>false</value>
+  </property>
+
+  <!-- Background work that this small, read-mostly server does not need. -->
+  <property>
+    <name>hive.scheduled.queries.executor.enabled</name>
+    <value>false</value>
+  </property>
+  <property>
+    <name>hive.server2.webui.port</name>
+    <value>0</value>
+  </property>
+</configuration>

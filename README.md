@@ -136,8 +136,11 @@ data on purpose, are in [packages/offsim/README.md](packages/offsim/README.md).
 | `make lake-up` | Start HDFS and the Hive Metastore. The first time, add `PULL=missing` to download them |
 | `make lake-load` | Copy `offball_sim` to the lake. `offball_sim` is only read |
 | `make lake-verify` | Compare every row in the lake with `offball_sim` |
-| `make lake-down` | Stop HDFS and the metastore only; the data is kept |
+| `make lake-down` | Stop HDFS, the metastore and HiveServer2; the data is kept |
 | `make lake-logs` | Follow the HDFS and metastore logs |
+| `make hive-up` | Optional: start HiveServer2, for SQL over the lake. The first time, add `PULL=missing` |
+| `make hive-sql` | Open a SQL prompt. Leave it with `!quit` |
+| `make hive-down` | Stop HiveServer2 only |
 | `make help` | List these commands |
 
 The simulator never starts with `make up` and never resets the database. It
@@ -191,6 +194,10 @@ After the first time, only steps 3 and 4 are needed.
   PostgreSQL included.
 - **Limits:** one DataNode with replication 1, so each file exists only once.
   Every load is a full load; incremental loading is not built yet.
+
+To query the tables with SQL, run `make hive-up PULL=missing` and then
+`make hive-sql`. It is optional and uses up to 1.4 GB more. There are
+[five example queries](packages/offlake/README.md#query-it-with-sql) to try.
 
 Details, the measured memory for each service and all known limits are in
 [packages/offlake/README.md](packages/offlake/README.md).

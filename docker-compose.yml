@@ -258,6 +258,42 @@ services:
       # The code comes from the repository, not from the image.
       - ./packages/offlake/src:/app/packages/offlake/src:ro
 
+  # Optional: SQL over the lake tables. It has a profile of its own, because it
+  # needs more memory than the other lake services. Start it with `make hive-up`.
+  hiveserver2:
+    profiles: ["hive"]
+    image: apache/hive:4.2.1
+    container_name: offball-hiveserver2
+    hostname: hiveserver2
+    restart: "no"
+    mem_limit: 1536m
+    depends_on:
+      datanode:
+        condition: service_healthy
+      metastore:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: hiveserver2
+      # The metastore service owns the schema, so there is none to create here.
+      IS_RESUME: "true"
+      HIVE_CUSTOM_CONF_DIR: /lake-conf
+      # Comes after the image's own -Xmx1G, and the last one wins.
+      SERVICE_OPTS: "-Xmx768m -XX:+UseSerialGC"
+      # For beeline, the SQL prompt that `make hive-sql` starts in here. It
+      # shares the memory limit. The server itself uses SERVICE_OPTS.
+      HADOOP_CLIENT_OPTS: "-Xmx128m -XX:+UseSerialGC"
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${HIVE_SERVER2_PORT:-10000}:10000"
+    volumes:
+      - ./packages/offlake/conf/hiveserver2:/lake-conf:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/10000"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 60s
+
 volumes:
   postgres_data:
     name: offball_postgres_data

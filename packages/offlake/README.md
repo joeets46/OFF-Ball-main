@@ -64,6 +64,91 @@ The first build downloads about 90 MB, and the lake images are about 1 GB.
 differences and fails. It compares with PostgreSQL as it is *now*, so differences
 are expected if the simulator has run since the last load.
 
+## Query it with SQL
+
+Optional. HiveServer2 runs SQL on the lake tables, and is started separately
+because it needs more memory than the rest of the lake together.
+
+```bash
+make hive-up PULL=missing     # Start it; the first time it downloads about 1.6 GB
+make hive-sql                 # Open a SQL prompt; leave it with !quit
+make hive-down                # Stop it; the lake keeps running
+```
+
+The lake must have been loaded once. PostgreSQL is not needed. The first query
+takes about 15 seconds, because the engine starts with it; later ones take a few
+seconds. The `INFO` lines are normal: the result is the table at the end.
+
+Five queries to paste into the prompt, from easy to harder:
+
+**1. Count the rows.** Every position of every player.
+
+```sql
+SELECT count(*) AS positions
+FROM player_frame_position;
+```
+
+**2. Read a table.** Kickoff times are UTC.
+
+```sql
+SELECT match_id, home_team_name, away_team_name, kickoff_at
+FROM match
+ORDER BY kickoff_at;
+```
+
+**3. Join and group.** How often each kind of off-ball action happened.
+
+```sql
+SELECT t.name, t.phase, count(*) AS actions
+FROM off_ball_action a
+JOIN off_ball_action_type t ON t.off_ball_action_type_id = a.off_ball_action_type_id
+GROUP BY t.name, t.phase
+ORDER BY actions DESC;
+```
+
+**4. Join the big table.** The ten fastest players. A match can be delivered more
+than once; `is_current AND is_primary` keeps one delivery, so nothing is counted
+twice.
+
+```sql
+SELECT c.match_id, s.team_side, s.shirt_number, max(p.speed_mps) AS top_speed_mps
+FROM player_frame_position p
+JOIN capture c ON c.capture_id = p.part_capture_id
+JOIN match_squad s ON s.match_id = c.match_id AND s.player_id = p.player_id
+WHERE c.is_current AND c.is_primary
+GROUP BY c.match_id, s.team_side, s.shirt_number
+ORDER BY top_speed_mps DESC, c.match_id, s.team_side, s.shirt_number
+LIMIT 10;
+```
+
+**5. Rank within groups.** The three players of each team who covered the most
+distance in each match. A frame lasts `1 / frames_per_second` seconds, and
+distance is speed times time.
+
+```sql
+WITH covered AS (
+  SELECT c.match_id, s.team_side, s.shirt_number,
+         sum(p.speed_mps / c.frames_per_second) AS metres
+  FROM player_frame_position p
+  JOIN capture c ON c.capture_id = p.part_capture_id
+  JOIN match_squad s ON s.match_id = c.match_id AND s.player_id = p.player_id
+  WHERE c.is_current AND c.is_primary
+  GROUP BY c.match_id, s.team_side, s.shirt_number
+),
+ranked AS (
+  SELECT match_id, team_side, shirt_number, metres,
+         rank() OVER (PARTITION BY match_id, team_side ORDER BY metres DESC) AS place
+  FROM covered
+)
+SELECT match_id, team_side, place, shirt_number, round(metres) AS metres
+FROM ranked
+WHERE place <= 3
+ORDER BY match_id, team_side, place;
+```
+
+Only read with it. Nothing stops an `INSERT` or `DROP TABLE` here. It would not
+reach PostgreSQL, and `make lake-load` puts the lake tables back.
+
 ## Memory
 
 Measured with `docker stats` on 22 December 2026, on a laptop where Docker had
@@ -77,11 +162,16 @@ Measured with `docker stats` on 22 December 2026, on a laptop where Docker had
 | `postgres` | 86 MiB | 278 MiB | none |
 | `offlake` | not running | 394 MiB | 768 MiB |
 | **All together** | **711 MiB** | **1,548 MiB** | |
+| `hiveserver2`, optional | 340 MiB | 1,365 MiB | 1,536 MiB |
+| **All, with a load and SQL at once** | | **2,569 MiB** | |
 
-These are the highest values from two runs. They were read about every two
-seconds, so a shorter peak can be missed. The services do not all peak at once,
-which is why the total is less than the sum of the rows. In those runs a load
-took 24 and 56 seconds, and a verify 16 seconds.
+The first six rows show the highest values from two runs. All values were read
+about every two seconds, so a shorter peak can be missed. The services do not
+all peak at once, which is why the total is less than the sum of the rows. In
+those runs a load took 24 and 56 seconds, and a verify 16 seconds.
+
+The HiveServer2 values include the SQL prompt, which runs in the same container.
+After the first queries it keeps about 1.1 GB until `make hive-down`.
 
 ## Known limits
 
@@ -93,12 +183,12 @@ took 24 and 56 seconds, and a verify 16 seconds.
   built; the partitions below are laid out for it.
 - **No history.** A load replaces the previous one. A row deleted in PostgreSQL
   is gone from the lake after the next load.
-- **No SQL engine yet.** The tables are registered in Hive, but nothing here
-  runs queries on them. `make lake-verify` reads them with Python.
+- **SQL runs on one machine, one task at a time.** Fine for this data, not for
+  much more. HiveServer2 can also change the tables, so only read with it.
 - **Publishing is not one atomic step.** The tables switch one after another, so
   someone reading at that exact moment can see old and new data together.
-- **Local use only.** HDFS and the metastore have no login, so their ports are
-  open on `127.0.0.1` only. The Hadoop 3.2.1 images are old and unmaintained.
+- **Local use only.** HDFS, the metastore and HiveServer2 have no login, so their
+  ports are open on `127.0.0.1` only. The Hadoop 3.2.1 images are old and unmaintained.
 
 ## The tables
 
