@@ -29,14 +29,12 @@ class FakeSink:
         return max((c.delivery_version for c in self.captures if c.match.match_id == match_id),
                    default=1)
 
-    def supersede_captures(self, match_id: int) -> None:
-        pass
-
     def write_recording(self, recording) -> None:
         self.captures.append(recording.capture)
 
-    def relink_actions(self, match_id: int) -> None:
-        pass
+    def redeliver(self, match_id: int, recordings) -> None:
+        for recording in recordings:
+            self.write_recording(recording)
 
 
 def _redetect_key(world) -> tuple[int, int]:

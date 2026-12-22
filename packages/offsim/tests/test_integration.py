@@ -151,9 +151,10 @@ def test_action_on_another_capture_of_its_match_fails_dq(sim):
 
 # -- lifecycle -----------------------------------------------------------------
 
-def test_redelivery_keeps_one_current_capture(sim):
+@pytest.mark.parametrize("index", [0, 1], ids=["optical only", "with gps"])
+def test_redelivery_keeps_one_current_capture(sim, index):
     conn, world, sink, _ = sim
-    match = world.matches[0]
+    match = world.matches[index]
     before = _count(conn, "capture", f"match_id = {match.match_id}")
     assert redeliver(sink, world, match) == 2
     assert _count(conn, "capture", f"match_id = {match.match_id}") == before * 2
@@ -161,6 +162,33 @@ def test_redelivery_keeps_one_current_capture(sim):
                   f"match_id = {match.match_id} AND is_current AND delivery_version = 1") == 0
     assert _failing(conn) == set()
     assert _dq_failing(conn) == set(), "actions follow the match to its new capture"
+
+
+def test_failed_redelivery_keeps_the_old_captures(sim, monkeypatch):
+    """Supersede, write and relink are one transaction: a write that fails
+    halfway leaves the old captures current and the new ones unwritten."""
+    conn, world, sink, _ = sim
+    match = world.matches[1]
+    assert len(world.captures(match)) == 2, "fail on the GPS capture, after the optical one"
+    where = f"match_id = {match.match_id}"
+    before = _count(conn, "capture", where)
+    current_before = _count(conn, "capture", f"{where} AND is_current")
+    write = sink.write_recording
+    written = []
+
+    def fail_on_second(recording):
+        if written:
+            raise RuntimeError("write failed")
+        written.append(write(recording))
+
+    monkeypatch.setattr(sink, "write_recording", fail_on_second)
+    with pytest.raises(RuntimeError):
+        redeliver(sink, world, match)
+    assert written
+    assert _count(conn, "capture", where) == before
+    assert _count(conn, "capture", f"{where} AND is_current") == current_before
+    assert _failing(conn) == set()
+    assert _dq_failing(conn) == set()
 
 
 def test_model_rerun_really_deletes(sim):
