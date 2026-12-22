@@ -1,9 +1,10 @@
-# Only what packages/api/Dockerfile copies. Everything else, .env and .git
+# Only what the Dockerfiles in packages/ copy. Everything else, .env and .git
 # included, stays out of the build context.
 *
 !pyproject.toml
 !uv.lock
-!packages/offsim/pyproject.toml
 !packages/api
+!packages/offsim
+!models/physical/tracking/ddl
 **/__pycache__
-packages/api/tests
+packages/*/tests

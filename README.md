@@ -101,17 +101,28 @@ data on purpose, are in [packages/offsim/README.md](packages/offsim/README.md).
 
 > **Warning:** `--reset` drops and recreates the whole `offball_sim` database.
 > Everything already in it is deleted, without a prompt. `make seed` runs the
-> backfill with `--reset`, so it does the same.
+> backfill with `--reset` too, but asks you to type `yes` first.
 
 ### Make commands
 
 | Command | What it does |
 |---|---|
+| `make install` | Install the Python tooling and test dependencies |
 | `make up` | Build and start PostgreSQL and the API, and wait until both are healthy |
-| `make down` | Stop both; the data is kept |
+| `make down` | Stop everything, the simulator included; the data is kept |
 | `make test` | Run every test. They use their own databases, never `offball` or `offball_sim` |
-| `make logs` | Follow the logs of both |
-| `make seed` | **Deletes everything in `offball_sim`**, then fills it with the `small` profile |
+| `make logs` | Follow the PostgreSQL and API logs |
+| `make sim-up` | Run the simulator in Docker: 6 events, 5 seconds apart, then it stops |
+| `make sim-down` | Stop the simulator only |
+| `make sim-logs` | Follow the simulator log |
+| `make seed` | **Deletes everything in `offball_sim`**, after you type `yes`, then fills it with the `small` profile |
+| `make help` | List these commands |
+
+The simulator never starts with `make up` and never resets the database. It
+needs seeded data, and changes it: matches are delivered and re-delivered, and
+a model re-run replaces detected actions. Every event stores a match's frames
+again, so the database grows with each run. Set the length with
+`make sim-up TICKS=20 INTERVAL=10`.
 
 ### The API
 
