@@ -57,6 +57,21 @@ figures are measured from a fresh load, partitions included — see
 | Shared `DOMAIN` types | 55, derived from the model's own regex metadata |
 | Indexes | 1,328 |
 
+## Quick start
+
+The API over the simulated data. Requires [uv](https://docs.astral.sh/uv/),
+Docker and make.
+
+```bash
+make install    # 1. Python tooling and test dependencies
+make up         # 2. PostgreSQL and the API
+make seed       # 3. First setup only: DELETES all existing data in offball_sim
+curl http://127.0.0.1:8000/matches    # 4. Should list two matches
+```
+
+`make seed` asks you to type `yes` before it deletes anything. Skip it once you
+have data. To load the full source model instead, see below.
+
 ## Running it
 
 Requires [uv](https://docs.astral.sh/uv/) and Docker.
