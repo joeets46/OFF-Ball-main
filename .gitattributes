@@ -13,6 +13,8 @@
 
 # Shell scripts must stay LF or they will not run.
 *.sh text eol=lf
+Makefile text eol=lf
+Dockerfile text eol=lf
 
 # Treat the lock file as generated so it does not clutter review.
 uv.lock linguist-generated=true

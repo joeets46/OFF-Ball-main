@@ -1,4 +1,5 @@
-# PostgreSQL 18 for loading and testing the source OLTP model.
+# PostgreSQL 18 for loading and testing the source OLTP model, and the
+# read-only API over the simulated data. Both listen on 127.0.0.1 only.
 #
 #   docker compose up -d
 #   docker compose logs -f postgres     # watch startup
@@ -72,6 +73,32 @@ services:
       - maintenance_work_mem=256MB
       - -c
       - max_locks_per_transaction=512
+
+  api:
+    build:
+      context: .
+      dockerfile: packages/api/Dockerfile
+    container_name: offball-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-offball}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-offball}
+      API_DATABASE: offball_sim
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      # Checks that the server answers, not /health: that is 503 until
+      # offball_sim exists, and `make up` has to succeed before `make seed`.
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
 volumes:
   postgres_data:

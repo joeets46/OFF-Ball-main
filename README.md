@@ -99,6 +99,37 @@ uv run offsim validate                           # business checks + DQ checks
 The other ten schemas have no generator. Profiles, and the traps planted in the
 data on purpose, are in [packages/offsim/README.md](packages/offsim/README.md).
 
+> **Warning:** `--reset` drops and recreates the whole `offball_sim` database.
+> Everything already in it is deleted, without a prompt. `make seed` runs the
+> backfill with `--reset`, so it does the same.
+
+### Make commands
+
+| Command | What it does |
+|---|---|
+| `make up` | Build and start PostgreSQL and the API, and wait until both are healthy |
+| `make down` | Stop both; the data is kept |
+| `make test` | Run every test. They use their own databases, never `offball` or `offball_sim` |
+| `make logs` | Follow the logs of both |
+| `make seed` | **Deletes everything in `offball_sim`**, then fills it with the `small` profile |
+
+### The API
+
+[packages/api/](packages/api/) is a small read-only API over `offball_sim`, at
+<http://127.0.0.1:8000> (interactive docs at `/docs`). On a fresh setup, run
+`make up` and then `make seed`; until then the endpoints answer 503.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /health` | Whether the API can reach the database |
+| `GET /matches` | Teams, kickoff and pitch size |
+| `GET /matches/{match_id}/off-ball-actions` | Off-ball actions in order; page with `limit` (1–200, default 50) and `offset` |
+| `GET /matches/{match_id}/zone-summary` | Actions that passed through each pitch zone. Zones overlap, so the counts exceed the number of actions |
+| `GET /off-ball-action-types` | The action vocabulary and its phase of play |
+
+No endpoint returns player names, ids or shirt numbers. The API has no
+authentication, so it and PostgreSQL are published on `127.0.0.1` only.
+
 ## Regenerating the derived artifacts
 
 Everything derived from the upstream model is generated, in this order:
@@ -209,6 +240,7 @@ docs/              conventions, source systems, scope boundary, ingestion contra
 target/            upstream model documented as a constraint on the sources
 tools/             Python package: derivation, generation, assertions
 packages/offsim/   seeded fake data for tracking, with its own tests
+packages/api/      read-only REST API over the simulated data, with its own tests
 tests/             pytest: schemas load, every table has a PK, mapping is complete
 ```
 
