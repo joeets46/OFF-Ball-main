@@ -36,6 +36,7 @@ then reviewing the result by hand. The measurement lives in
 | **Physical (target)** | [target/](target/) | The upstream Silver-layer model as a constraint on the sources — copied verbatim to [source/mvm/](source/mvm/), documented here, not re-modeled |
 | **Mapping** | [mapping/](mapping/) | Table-level for all 153 in-scope tables, column-level for the key ones, plus the 47 excluded |
 | **Dictionary** | [dictionary/](dictionary/) | Every OLTP table and column with its description, generated from the live database |
+| **Simulated data** | [packages/offsim/](packages/offsim/) | Seeded fake data for the `tracking` schema, written to its own `offball_sim` database |
 | **Docs** | [docs/](docs/) | Conventions, the eleven systems, the scope boundary, the ingestion contract |
 
 ## The numbers
@@ -84,6 +85,19 @@ bash tools/load.sh tm_axs     # just one
 
 Copy `.env.example` to `.env` to change ports or credentials. The compose file
 reads it; nothing in the repository contains a real secret.
+
+The load gives you structure, not rows. For data to look at,
+[offsim](packages/offsim/) builds a seeded football world for `tracking` —
+clubs, squads, fixtures, every player 25 times a second — and writes it to its
+own `offball_sim` database, never to `offball`:
+
+```bash
+uv run offsim backfill --profile small --reset   # ~0.8 million positions
+uv run offsim validate                           # business checks + DQ checks
+```
+
+The other ten schemas have no generator. Profiles, and the traps planted in the
+data on purpose, are in [packages/offsim/README.md](packages/offsim/README.md).
 
 ## Regenerating the derived artifacts
 
@@ -194,6 +208,7 @@ dictionary/        GENERATED data dictionary
 docs/              conventions, source systems, scope boundary, ingestion contract
 target/            upstream model documented as a constraint on the sources
 tools/             Python package: derivation, generation, assertions
+packages/offsim/   seeded fake data for tracking, with its own tests
 tests/             pytest: schemas load, every table has a PK, mapping is complete
 ```
 
@@ -224,4 +239,6 @@ matter most when reading the DDL:
 ## Out of scope
 
 The 47 excluded tables, the ECM (473-table) variant, the 130 upstream metric
-views, Delta/DLT pipeline code, and synthetic data generation.
+views, Delta/DLT pipeline code, and synthetic data for the ten systems the
+upstream model names. The one generator, [offsim](packages/offsim/), covers
+`tracking` only.
