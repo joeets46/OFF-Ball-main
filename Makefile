@@ -77,7 +77,7 @@ lake-verify: lake-ready
 # Checks the image first: without it, `run` would build it without asking.
 # Written for both shells: from PowerShell, make runs its lines with cmd.exe.
 lake-ready:
-	@docker image inspect --format "ETL image found" offball-offlake || (echo ETL image not found. If Docker is running, run: make lake-build && exit 1)
+	@docker image inspect --format "ETL image found" offball-offlake:latest || (echo ETL image not found. If Docker is running, run: make lake-build && exit 1)
 	$(ETL) up -d --pull $(PULL) --wait postgres namenode datanode metastore
 
 help:
