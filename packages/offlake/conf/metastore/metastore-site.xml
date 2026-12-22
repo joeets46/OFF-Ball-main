@@ -15,13 +15,8 @@
     <value>hdfs://namenode:8020/lake/warehouse</value>
   </property>
 
-  <!-- The default needs hive-exec, which the standalone image does not have. -->
-  <property>
-    <name>metastore.expression.proxy</name>
-    <value>org.apache.hadoop.hive.metastore.DefaultPartitionExpressionProxy</value>
-  </property>
   <!-- The default list has a second task, which needs a YARN class that the
-       image does not have either; with it, no housekeeping starts at all. -->
+       image does not have; with it, no housekeeping starts at all. -->
   <property>
     <name>metastore.task.threads.always</name>
     <value>org.apache.hadoop.hive.metastore.events.EventCleanerTask</value>

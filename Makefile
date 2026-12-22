@@ -1,5 +1,5 @@
 .PHONY: up down test logs seed install sim-up sim-down sim-logs lake-up lake-down lake-logs \
-	lake-build lake-load lake-verify lake-ready help
+	lake-build lake-load lake-verify lake-ready hive-up hive-sql hive-down help
 
 # The lake images are large, so lake-up never downloads them by itself. On a
 # machine without them, run: make lake-up PULL=missing
@@ -11,7 +11,7 @@ up:
 
 # Stop everything, the simulator and the lake included. The data volumes are kept.
 down:
-	docker compose --profile sim --profile lake --profile lake-etl down
+	docker compose --profile sim --profile lake --profile lake-etl --profile hive down
 
 test:
 	uv run --extra test pytest
@@ -51,8 +51,9 @@ lake-up:
 	docker compose --profile lake up -d --pull $(PULL) --wait namenode datanode metastore
 
 # Stop and remove the lake containers only. The files and tables are kept.
+# HiveServer2 goes too: it cannot answer without them.
 lake-down:
-	docker compose --profile lake rm --stop --force metastore datanode namenode
+	$(HIVE) rm --stop --force hiveserver2 metastore datanode namenode
 
 lake-logs:
 	docker compose --profile lake logs -f namenode datanode metastore
@@ -80,6 +81,21 @@ lake-ready:
 	@docker image inspect --format "ETL image found" offball-offlake:latest || (echo ETL image not found. If Docker is running, run: make lake-build && exit 1)
 	$(ETL) up -d --pull $(PULL) --wait postgres namenode datanode metastore
 
+# Optional: SQL over the lake tables. Both profiles, for the same reason.
+HIVE = docker compose --profile lake --profile hive
+
+# Start HiveServer2, and the lake if it is not running. PostgreSQL is not needed.
+hive-up:
+	$(HIVE) up -d --pull $(PULL) --wait namenode datanode metastore hiveserver2
+
+# Open a SQL prompt. Leave it with !quit
+hive-sql:
+	$(HIVE) exec hiveserver2 beeline -u jdbc:hive2://localhost:10000/raw_tracking
+
+# Stop and remove HiveServer2 only. The lake keeps running.
+hive-down:
+	$(HIVE) rm --stop --force hiveserver2
+
 help:
 	@echo "make install    Install the Python tooling and test dependencies"
 	@echo "make up         Start PostgreSQL and the API"
@@ -93,9 +109,13 @@ help:
 	@echo "make seed       DELETE everything in offball_sim and rebuild it; asks first"
 	@echo "make lake-up    Start HDFS and the Hive Metastore"
 	@echo "                First time, to download the images: PULL=missing"
-	@echo "make lake-down  Stop HDFS and the Hive Metastore; data is kept"
+	@echo "make lake-down  Stop HDFS, the metastore and HiveServer2; data is kept"
 	@echo "make lake-logs  Follow the HDFS and Hive Metastore logs"
 	@echo "make lake-build Build the ETL image: once, or when its dependencies change"
 	@echo "make lake-load  Copy offball_sim to the lake; it is only read"
 	@echo "make lake-verify Compare the lake with offball_sim, row by row"
+	@echo "make hive-up    Start HiveServer2, for SQL over the lake; optional"
+	@echo "                First time, to download the image: PULL=missing"
+	@echo "make hive-sql   Open a SQL prompt; leave it with !quit"
+	@echo "make hive-down  Stop HiveServer2 only"
 	@echo "make help       Show this list"
