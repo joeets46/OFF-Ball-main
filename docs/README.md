@@ -30,6 +30,7 @@ Read in order for the full argument, or jump to what you need.
 | [../mapping/](../mapping/) | Table-level, column-level, out-of-scope, and [lineage.md](../mapping/lineage.md) |
 | [../dictionary/](../dictionary/) | Generated data dictionary |
 | [../target/](../target/) | The target's conventions as constraints on the sources |
+| [../packages/offlake/](../packages/offlake/) | The one pipeline here: copies `tracking` to Parquet on HDFS and Hive |
 | [../source/mvm/](../source/mvm/) | The upstream Databricks MVM, vendored verbatim — the input every derived artifact is built from |
 | [../README.md](../README.md) | How to run everything |
 

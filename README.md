@@ -37,6 +37,7 @@ then reviewing the result by hand. The measurement lives in
 | **Mapping** | [mapping/](mapping/) | Table-level for all 153 in-scope tables, column-level for the key ones, plus the 47 excluded |
 | **Dictionary** | [dictionary/](dictionary/) | Every OLTP table and column with its description, generated from the live database |
 | **Simulated data** | [packages/offsim/](packages/offsim/) | Seeded fake data for the `tracking` schema, written to its own `offball_sim` database |
+| **Lake** | [packages/offlake/](packages/offlake/) | Copies the `tracking` tables from `offball_sim` to Parquet on HDFS, with a Hive table for each |
 | **Docs** | [docs/](docs/) | Conventions, the eleven systems, the scope boundary, the ingestion contract |
 
 ## The numbers
@@ -124,13 +125,19 @@ data on purpose, are in [packages/offsim/README.md](packages/offsim/README.md).
 |---|---|
 | `make install` | Install the Python tooling and test dependencies |
 | `make up` | Build and start PostgreSQL and the API, and wait until both are healthy |
-| `make down` | Stop everything, the simulator included; the data is kept |
+| `make down` | Stop everything, the simulator and the lake included; the data is kept |
 | `make test` | Run every test. They use their own databases, never `offball` or `offball_sim` |
 | `make logs` | Follow the PostgreSQL and API logs |
 | `make sim-up` | Run the simulator in Docker: 6 events, 5 seconds apart, then it stops |
 | `make sim-down` | Stop the simulator only |
 | `make sim-logs` | Follow the simulator log |
 | `make seed` | **Deletes everything in `offball_sim`**, after you type `yes`, then fills it with the `small` profile |
+| `make lake-build` | Build the ETL image. **Run this first**, once |
+| `make lake-up` | Start HDFS and the Hive Metastore. The first time, add `PULL=missing` to download them |
+| `make lake-load` | Copy `offball_sim` to the lake. `offball_sim` is only read |
+| `make lake-verify` | Compare every row in the lake with `offball_sim` |
+| `make lake-down` | Stop HDFS and the metastore only; the data is kept |
+| `make lake-logs` | Follow the HDFS and metastore logs |
 | `make help` | List these commands |
 
 The simulator never starts with `make up` and never resets the database. It
@@ -155,6 +162,38 @@ again, so the database grows with each run. Set the length with
 
 No endpoint returns player names, ids or shirt numbers. The API has no
 authentication, so it and PostgreSQL are published on `127.0.0.1` only.
+
+### The lake
+
+[packages/offlake/](packages/offlake/) copies the 11 `tracking` tables unchanged
+from `offball_sim` to Parquet files on HDFS and registers each one in Hive.
+`offball_sim` is only read.
+
+```mermaid
+flowchart LR
+    PG[("PostgreSQL<br/>offball_sim")] -->|read only| ETL["offlake<br/>runs once, then stops"]
+    ETL -->|Parquet files| HDFS[("HDFS")]
+    ETL -->|table definitions| HMS[("Hive Metastore")]
+```
+
+It needs data in `offball_sim`, so finish the [Quick start](#quick-start) first.
+
+```bash
+make lake-build               # 1. Build the ETL image: first time only, about 90 MB
+make lake-up PULL=missing     # 2. Start the lake; the first time it downloads about 1 GB
+make lake-load                # 3. Copy the tables
+make lake-verify              # 4. Should end with: the lake equals the source
+```
+
+After the first time, only steps 3 and 4 are needed.
+
+- **Memory:** about 0.7 GB when idle and 1.5 GB during a load or verify,
+  PostgreSQL included.
+- **Limits:** one DataNode with replication 1, so each file exists only once.
+  Every load is a full load; incremental loading is not built yet.
+
+Details, the measured memory for each service and all known limits are in
+[packages/offlake/README.md](packages/offlake/README.md).
 
 ## Regenerating the derived artifacts
 
@@ -266,6 +305,7 @@ docs/              conventions, source systems, scope boundary, ingestion contra
 target/            upstream model documented as a constraint on the sources
 tools/             Python package: derivation, generation, assertions
 packages/offsim/   seeded fake data for tracking, with its own tests
+packages/offlake/  copies tracking to Parquet on HDFS and Hive, with its own tests
 packages/api/      read-only REST API over the simulated data, with its own tests
 tests/             pytest: schemas load, every table has a PK, mapping is complete
 ```
@@ -297,6 +337,6 @@ matter most when reading the DDL:
 ## Out of scope
 
 The 47 excluded tables, the ECM (473-table) variant, the 130 upstream metric
-views, Delta/DLT pipeline code, and synthetic data for the ten systems the
-upstream model names. The one generator, [offsim](packages/offsim/), covers
-`tracking` only.
+views, Delta/DLT pipeline code, loading the Silver-layer target, and synthetic data for the ten systems the
+upstream model names. The one generator, [offsim](packages/offsim/), and the one
+pipeline, [offlake](packages/offlake/), cover `tracking` only.

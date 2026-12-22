@@ -215,7 +215,9 @@ transformation is lossless.
 
 ## Deploying against this source tier
 
-The practical sequence, which this repository does not automate:
+The practical sequence, which this repository does not automate. Its one
+pipeline, [offlake](../packages/offlake/), copies the source-only `tracking`
+tables to a separate raw lake and loads nothing into this target:
 
 1. **Extract** per the pattern in
    [07-integration-contract.md](07-integration-contract.md) — CDC where
