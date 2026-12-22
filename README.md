@@ -65,11 +65,11 @@ Requires [uv](https://docs.astral.sh/uv/) and Docker.
 # 1. Install the tooling (creates .venv)
 uv sync --extra test
 
-# 2. Start PostgreSQL 18 on localhost:55432
+# 2. Start PostgreSQL 18 on 127.0.0.1:55432
 docker compose up -d
 
 # 3. Load the whole model
-psql "postgresql://offball:offball@localhost:55432/offball" \
+psql "postgresql://offball:offball@127.0.0.1:55432/offball" \
      -v ON_ERROR_STOP=1 -f models/physical/sql/00_create_all.sql
 
 # 4. Verify

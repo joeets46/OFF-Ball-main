@@ -7,7 +7,7 @@
 --
 -- or against the docker-compose database:
 --
---     psql "postgresql://offball:offball@localhost:55432/offball" \
+--     psql "postgresql://offball:offball@127.0.0.1:55432/offball" \
 --          -v ON_ERROR_STOP=1 -f models/physical/sql/00_create_all.sql
 --
 -- Paths use \ir, which resolves relative to this file, so the script works
