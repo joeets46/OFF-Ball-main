@@ -150,7 +150,8 @@ services:
       - lake_namenode:/hadoop/dfs/name
     healthcheck:
       # Healthy means writable: out of safe mode, with the DataNode registered.
-      test: ["CMD-SHELL", "curl -sf 'http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState' | tr -d ' ' | grep -E 'FSState|NumLiveDataNodes' | tr -d '\\n' | grep -q '\"Operational\".*\"NumLiveDataNodes\":1'"]
+      # Two separate searches: the NameNode lists the two values in any order.
+      test: ["CMD-SHELL", "s=$$(curl -sf 'http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState' | tr -d ' ') && echo \"$$s\" | grep -q '\"FSState\":\"Operational\"' && echo \"$$s\" | grep -q '\"NumLiveDataNodes\":1,*$$'"]
       interval: 5s
       timeout: 5s
       retries: 30
