@@ -22,6 +22,10 @@ class PostgresSink:
         self._type_ids: dict[str, int] | None = None
         self._zone_ids: dict[str, int] | None = None
 
+    def transaction(self):
+        """Group several writes into one transaction; each write's own nests inside."""
+        return self.conn.transaction()
+
     # -- masters ------------------------------------------------------------
 
     def write_masters(self, world: World) -> None:

@@ -18,8 +18,9 @@ from offsim.cli import main as cli_main
 from offsim.config import database_url
 from offsim.dq import DQ_CHECKS, change_log_summary, run_dq_checks
 from offsim.lifecycle import redeliver, rerun_detection
+from offsim.rng import rng_for
 from offsim.sink import PostgresSink
-from offsim.stream import run_stream
+from offsim.stream import next_event, run_stream
 from offsim.validate import BUSINESS_CHECKS, run_business_checks
 
 pytestmark = pytest.mark.database
@@ -222,6 +223,41 @@ def test_failed_model_rerun_keeps_the_old_actions(sim, monkeypatch):
     assert before > 0
     assert _count(conn, "off_ball_action", model) == before
     assert change_log_summary(conn).get("off_ball_action", 0) == logged_before
+
+
+@pytest.mark.parametrize("step", ["write_recording", "write_actions"])
+def test_interrupted_delivery_leaves_nothing_behind(sim, make_world, tiny, monkeypatch, step):
+    """A delivery is one transaction. Interrupted after the match row, or after
+    its captures, it leaves no rows, so the match is still pending and the next
+    delivery writes it whole."""
+    conn, _, sink, _ = sim
+    season = make_world(dataclasses.replace(tiny, matches=12))
+    match = next(m for m in season.matches if m.match_id not in sink.delivered_match_ids())
+    # A tick key whose roll -- the stream's first draw -- picks a delivery.
+    key = next(k for k in ((n, 0) for n in range(1000))
+               if rng_for(season.seed, "stream", k).random() < 0.5)
+    tables = ("match", "match_squad", "capture", "capture_period", "frame",
+              "player_frame_position", "off_ball_action", "off_ball_action_zone")
+    before = {t: _count(conn, t) for t in tables}
+    reached = []
+
+    def interrupt(*args):
+        reached.append(_count(conn, "match", f"match_id = {match.match_id}"))
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sink, step, interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            next_event(season, sink, key)
+    assert reached == [1], "interrupted with the match row already written"
+    assert {t: _count(conn, t) for t in tables} == before
+    assert _failing(conn) == set()
+
+    event = next_event(season, sink, key)
+    assert (event.kind, event.match_id) == ("deliver", match.match_id)
+    assert _count(conn, "capture", f"match_id = {match.match_id}") == len(season.captures(match))
+    assert _failing(conn) == set()
+    assert _dq_failing(conn) == set()
 
 
 def test_stream_keeps_every_check_passing(sim, make_world, tiny):

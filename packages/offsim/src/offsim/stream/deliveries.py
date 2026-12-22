@@ -41,14 +41,17 @@ def next_event(world: World, sink, tick_key: tuple) -> Event:
 
     if pending and (roll < 0.5 or not done):
         match = pending[0]
-        sink.write_match(world, match)
         actions = 0
-        for capture in world.captures(match):
-            recording = world.record(capture)
-            sink.write_recording(recording)
-            if capture.is_primary:
-                actions = sink.write_actions(match.match_id,
-                                             detect(world, match, recording.actions))
+        # One transaction: a half-written match would count as delivered, so
+        # nothing would ever finish it.
+        with sink.transaction():
+            sink.write_match(world, match)
+            for capture in world.captures(match):
+                recording = world.record(capture)
+                sink.write_recording(recording)
+                if capture.is_primary:
+                    actions = sink.write_actions(match.match_id,
+                                                 detect(world, match, recording.actions))
         return Event("deliver", match.match_id,
                      f"{match.home.name} v {match.away.name}, {actions} actions")
     if not done:
