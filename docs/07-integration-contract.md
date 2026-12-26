@@ -307,13 +307,48 @@ No pipeline into the target model, no orchestration, no Delta or DLT
 definitions, no synthetic data at volume. The contract is specified; the
 implementation is deliberately out of scope.
 
-The one exception is [offlake](../packages/offlake/), which copies the
-`tracking` tables unchanged to Parquet on HDFS. How it meets this contract:
+The one exception is [offlake](../packages/offlake/). It copies the `tracking`
+tables unchanged to Parquet on HDFS, and builds a star schema of the off-ball
+actions from that copy. The star schema is its own design, not part of the
+target model, which has no table for off-ball play.
+
+```mermaid
+flowchart LR
+    PG[("tracking<br/>PostgreSQL")] -->|"make lake-load"| RAW[("raw_tracking<br/>11 tables, unchanged")]
+    RAW -->|"make star-build"| STAR[("star_tracking<br/>1 fact, 1 bridge, 5 dimensions")]
+```
+
+How the copy, `raw_tracking`, meets this contract:
 
 - **Deletes:** every load copies whole tables, so a deleted row is gone from the
   lake after the next load. It does not read `_change_log`.
 - **Replay:** a load replaces the previous one, so running it twice creates no
   duplicates.
 - **Not handled:** it copies coordinates, frame rates and superseded captures as
-  they are. Whatever reads the lake still has to apply the `tracking` rules
+  they are. Whatever reads the raw tables still has to apply the `tracking` rules
   above, `is_current AND is_primary` included.
+
+How the star schema, `star_tracking`, meets it:
+
+- **Deletes and replay:** every build replaces all seven tables. Actions that a
+  model re-run deleted are gone after the next `make lake-load` and
+  `make star-build`, in that order.
+- **Re-delivery:** only frames of the current primary capture are used. If an
+  action points at any other frame, the build stops and publishes nothing.
+- **Frame rate:** `duration_s` divides by the `frames_per_second` of the capture.
+- **Period clock:** `period` and `start_clock_ms` are separate columns, and the
+  clock restarts each period.
+- **Shirt numbers and teams** come from `match_squad` for that match only.
+- **Overlapping zones:** each action has one primary zone, the third of the pitch
+  where it started, or "Unknown" (`-1`) when that cannot be known. All zones it
+  touched are in `bridge_action_zone`. The full rule is in
+  [the offlake README](../packages/offlake/README.md#the-primary-zone).
+- **Identity:** the keys are the `tracking` ids. They are not resolved through
+  `common.entity_xref`; the Hudl, Ticketmaster and SuccessFactors ids are kept as
+  columns.
+- **Not handled:** positions and coordinates are not in the star schema, so the
+  rules on unit, origin, pitch size and direction of play still apply to anyone
+  who reads them from the raw tables.
+
+The tables, commands, example queries and limits are in
+[packages/offlake/README.md](../packages/offlake/README.md#the-star-schema).

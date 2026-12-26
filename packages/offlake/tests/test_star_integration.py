@@ -14,6 +14,9 @@ from offlake.metastore import open_metastore
 from offlake.star_build import BuildError, run_star_build
 from offlake.star_tables import STAR_TABLES
 from offlake.star_verify import run_star_verify
+from offlake.verify import run_verify
+from offsim.lifecycle import redeliver, rerun_detection
+from offsim.sink import PostgresSink
 
 pytestmark = [pytest.mark.database, pytest.mark.lake]
 
@@ -85,3 +88,83 @@ def test_verify_accepts_the_build_and_finds_a_lost_action(lake, monkeypatch, tmp
     Hdfs(config.for_star()).upload(local, file)
     assert any("1 action(s) lost" in problem for problem in run_star_verify(config, quiet))
     assert cli.main(["star-verify"]) == 1
+
+
+#: The fact table worked out by PostgreSQL itself, from the source tables. It
+#: shares nothing with the build or with ``star-verify``, which read the lake.
+FACT_IN_POSTGRES = """
+    WITH third AS (
+        SELECT z.off_ball_action_id, z.pitch_zone_id, f.frame_number,
+               count(*) OVER w AS touched, count(f.frame_number) OVER w AS with_a_time
+        FROM tracking.off_ball_action_zone z
+        JOIN tracking.pitch_zone p USING (pitch_zone_id)
+        LEFT JOIN tracking.frame f ON f.frame_id = z.entered_frame_id
+        WHERE p.zone_code IN ('DEFENSIVE_THIRD', 'MIDDLE_THIRD', 'FINAL_THIRD')
+        WINDOW w AS (PARTITION BY z.off_ball_action_id)),
+    starting AS (
+        SELECT DISTINCT ON (off_ball_action_id) off_ball_action_id, pitch_zone_id
+        FROM third WHERE touched = 1 OR with_a_time = touched
+        ORDER BY off_ball_action_id, frame_number, pitch_zone_id)
+    SELECT a.off_ball_action_id, a.match_id, a.player_id, a.off_ball_action_type_id,
+           coalesce(s.pitch_zone_id, -1) AS primary_zone_id,
+           to_char(m.kickoff_at AT TIME ZONE 'UTC', 'YYYYMMDD')::int AS date_key,
+           q.team_side, CASE q.team_side WHEN 'H' THEN m.home_team_name
+                                         WHEN 'A' THEN m.away_team_name END AS team_name,
+           q.shirt_number, q.is_starter, q.is_goalkeeper,
+           a.detection_method, a.detection_model_version, a.detection_confidence,
+           a.led_to_hudl_instance_id::text AS led_to_hudl_instance_id,
+           b.period, b.period_clock_ms AS start_clock_ms,
+           round((e.frame_number - b.frame_number)::numeric / c.frames_per_second, 3) AS duration_s
+    FROM tracking.off_ball_action a
+    JOIN tracking.match m USING (match_id)
+    LEFT JOIN tracking.match_squad q USING (match_id, player_id)
+    LEFT JOIN starting s USING (off_ball_action_id)
+    LEFT JOIN tracking.frame b ON b.frame_id = a.start_frame_id
+    LEFT JOIN tracking.frame e ON e.frame_id = a.end_frame_id
+    LEFT JOIN tracking.capture c ON c.capture_id = b.capture_id
+    ORDER BY a.off_ball_action_id"""
+
+
+def test_the_star_follows_a_redelivery_and_a_model_rerun(lake, world):
+    """The whole life of the data: load, build, change the source, load, build, verify."""
+    config, conn = lake
+
+    def fact():
+        return read(config, "fact_off_ball_action").to_pylist()
+
+    def in_postgres():
+        cursor = conn.execute(FACT_IN_POSTGRES)
+        names = [column.name for column in cursor.description]
+        return [dict(zip(names, row)) for row in cursor]
+
+    run_load(config, quiet)
+    run_star_build(config, quiet)
+    before = fact()
+    assert before == in_postgres()
+
+    sink, match = PostgresSink(conn), world.matches[0]
+    assert redeliver(sink, world, match) > 1
+    deleted, inserted = rerun_detection(sink, world, match, "offsim-detect-2.0")
+    assert deleted > 0 and inserted > 0
+
+    # Until the next build the star is old, and verify says so.
+    loaded = run_load(config, quiet)
+    assert fact() == before
+    assert any(problem.startswith("actions:") for problem in run_star_verify(config, quiet))
+
+    built = run_star_build(config, quiet)
+    assert built.raw_run_id == loaded.run_id
+    assert run_verify(config, quiet) == []
+    assert run_star_verify(config, quiet) == []
+    after = fact()
+    assert after == in_postgres()
+    assert len(after) == len(before) - deleted + inserted
+
+    # The re-run replaced the model's actions of that match, and nothing else.
+    def replaced(row):
+        return row["match_id"] == match.match_id and row["detection_method"] == "model"
+
+    assert [r for r in after if not replaced(r)] == [r for r in before if not replaced(r)]
+    assert {r["detection_model_version"] for r in after if replaced(r)} == {"offsim-detect-2.0"}
+    assert not ({r["off_ball_action_id"] for r in before if replaced(r)}
+                & {r["off_ball_action_id"] for r in after})
