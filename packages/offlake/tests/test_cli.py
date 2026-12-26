@@ -8,7 +8,8 @@ from offlake.hdfs import HdfsError
 
 @pytest.fixture(autouse=True)
 def no_settings(monkeypatch):
-    for name in ("LAKE_ROOT", "HIVE_DATABASE", "ETL_BATCH_ROWS", "HDFS_DATA_PROXY"):
+    for name in ("LAKE_ROOT", "HIVE_DATABASE", "STAR_ROOT", "STAR_HIVE_DATABASE",
+                 "ETL_BATCH_ROWS", "HDFS_DATA_PROXY"):
         monkeypatch.delenv(name, raising=False)
 
 

@@ -254,6 +254,9 @@ services:
       ETL_BATCH_ROWS: ${ETL_BATCH_ROWS:-50000}
       LAKE_ROOT: ${LAKE_ROOT:-/lake/raw/tracking}
       HIVE_DATABASE: ${HIVE_DATABASE:-raw_tracking}
+      # The star schema built from those tables.
+      STAR_ROOT: ${STAR_ROOT:-/lake/star/tracking}
+      STAR_HIVE_DATABASE: ${STAR_HIVE_DATABASE:-star_tracking}
       TZ: UTC
     volumes:
       # The code comes from the repository, not from the image.

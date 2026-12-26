@@ -38,11 +38,14 @@ class Config:
     #: matter where this program runs, because it is what other readers use.
     lake_fs: str
     lake_root: str
+    #: The star schema has a folder of its own, outside ``lake_root``.
+    star_root: str
 
     # -- tables: Hive Metastore
     metastore_host: str
     metastore_port: int
     hive_database: str
+    star_database: str
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> Config:
@@ -59,18 +62,32 @@ class Config:
             data_proxy=env.get("HDFS_DATA_PROXY", f"datanode:9864=127.0.0.1:{data_port}"),
             lake_fs=env.get("LAKE_FS", "hdfs://namenode:8020").rstrip("/"),
             lake_root=env.get("LAKE_ROOT", "/lake/raw/tracking").rstrip("/"),
+            star_root=env.get("STAR_ROOT", "/lake/star/tracking").rstrip("/"),
             metastore_host=env.get("HIVE_METASTORE_HOST", "127.0.0.1"),
             metastore_port=_integer(env, "HIVE_METASTORE_PORT", 9083),
             hive_database=env.get("HIVE_DATABASE", "raw_tracking"),
+            star_database=env.get("STAR_HIVE_DATABASE", "star_tracking"),
         )
-        # Old files are deleted under this folder, so "/" or a single level
+        # Old files are deleted under these folders, so "/" or a single level
         # that other data may share is refused.
-        if not re.fullmatch(r"(/[A-Za-z0-9_-]+){2,}", config.lake_root):
-            raise ConfigError("LAKE_ROOT must be an absolute path at least two folders deep, "
-                              f"such as /lake/raw/tracking, not {config.lake_root!r}")
-        if not re.fullmatch(r"[a-z][a-z0-9_]*", config.hive_database):
-            raise ConfigError("HIVE_DATABASE must be lower-case letters, digits and _, "
-                              f"not {config.hive_database!r}")
+        for name, root, example in (("LAKE_ROOT", config.lake_root, "/lake/raw/tracking"),
+                                    ("STAR_ROOT", config.star_root, "/lake/star/tracking")):
+            if not re.fullmatch(r"(/[A-Za-z0-9_-]+){2,}", root):
+                raise ConfigError(f"{name} must be an absolute path at least two folders deep, "
+                                  f"such as {example}, not {root!r}")
+        for name, database in (("HIVE_DATABASE", config.hive_database),
+                               ("STAR_HIVE_DATABASE", config.star_database)):
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", database):
+                raise ConfigError(f"{name} must be lower-case letters, digits and _, "
+                                  f"not {database!r}")
+        # Sharing either would let a star build replace or delete raw tables.
+        raw, star = config.lake_root + "/", config.star_root + "/"
+        if raw.startswith(star) or star.startswith(raw):
+            raise ConfigError(f"STAR_ROOT {config.star_root} and LAKE_ROOT {config.lake_root} "
+                              "must not be the same folder, or one inside the other")
+        if config.star_database == config.hive_database:
+            raise ConfigError("STAR_HIVE_DATABASE and HIVE_DATABASE must not both be "
+                              f"{config.hive_database}")
         config.data_proxy_map()
         return config
 
