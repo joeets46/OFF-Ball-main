@@ -7,41 +7,19 @@ capture 20 with frames 2000 to 2009, at 10 a second.
 
 from __future__ import annotations
 
+import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 
-from offlake.typemap import lake_type
+from offlake.metastore import Files, TableVersion
+from offlake.star_tables import RAW_COLUMNS, raw_schema
 
 DEFENSIVE, MIDDLE, FINAL, BOX, RIGHT, LEFT = 1, 2, 3, 4, 5, 6
 RUN, PRESS = 1, 4
-
-_COLUMNS = {
-    "match": "match_id bigint, hudl_game_id uuid, tm_axs_event_code text,"
-             " kickoff_at timestamp with time zone, home_team_name text, away_team_name text,"
-             " pitch_length_m numeric(5,2), pitch_width_m numeric(5,2),"
-             " created_at timestamp with time zone",
-    "player": "player_id bigint, display_name text, hudl_player_id uuid,"
-              " sfsf_person_id_external text",
-    "match_squad": "match_id bigint, player_id bigint, team_side text, shirt_number smallint,"
-                   " is_starter boolean, is_goalkeeper boolean",
-    "off_ball_action_type": "off_ball_action_type_id smallint, type_code text, name text,"
-                            " phase text",
-    "pitch_zone": "pitch_zone_id smallint, zone_code text, name text, x_min numeric(5,2),"
-                  " x_max numeric(5,2), y_min numeric(5,2), y_max numeric(5,2)",
-    "capture": "capture_id bigint, match_id bigint, is_current boolean, is_primary boolean,"
-               " frames_per_second smallint",
-    "frame": "frame_id bigint, capture_id bigint, frame_number integer, period smallint,"
-             " period_clock_ms integer",
-    "off_ball_action": "off_ball_action_id bigint, match_id bigint, player_id bigint,"
-                       " off_ball_action_type_id smallint, start_frame_id bigint,"
-                       " end_frame_id bigint, led_to_hudl_instance_id uuid,"
-                       " detection_method text, detection_model_version text,"
-                       " detection_confidence numeric(4,3)",
-    "off_ball_action_zone": "off_ball_action_id bigint, pitch_zone_id smallint,"
-                            " entered_frame_id bigint",
-}
 
 
 def _utc(*parts: int) -> datetime:
@@ -61,9 +39,9 @@ def rows() -> dict[str, list[tuple]]:
     size = (Decimal("105.00"), Decimal("68.00"))
     return {
         "match": [
-            (1, "game-1", "EV1", _utc(2026, 2, 7, 15), "Reds", "Blues", *size, _utc(2026, 1, 1)),
+            (1, "game-1", "EV1", _utc(2026, 2, 7, 15), "Reds", "Blues", *size),
             # Already 1 January in most of the world, but not in UTC.
-            (2, None, None, _utc(2026, 12, 31, 23, 30), "Blues", "Reds", *size, _utc(2026, 1, 1)),
+            (2, None, None, _utc(2026, 12, 31, 23, 30), "Blues", "Reds", *size),
         ],
         "player": [(7, "Ana", "hudl-7", "P7"), (8, "Bo", None, None), (9, "Cy", None, None)],
         # Player 7 wears another shirt, and plays away, in match 2.
@@ -114,10 +92,40 @@ def rows() -> dict[str, list[tuple]]:
 def raw_tables(data: dict[str, list[tuple]] | None = None) -> dict[str, pa.Table]:
     """The rows as Arrow tables, with the types that a load writes."""
     data = data or rows()
-    tables = {}
-    for name, spec in _COLUMNS.items():
-        fields = [column.split(" ", 1) for column in spec.split(", ")]
-        schema = pa.schema([(column, lake_type(kind).arrow) for column, kind in fields])
-        tables[name] = pa.Table.from_pylist(
-            [dict(zip(schema.names, row, strict=True)) for row in data[name]], schema=schema)
-    return tables
+    return {name: pa.Table.from_pylist(
+        [dict(zip(raw_schema(name).names, row, strict=True)) for row in data[name]],
+        schema=raw_schema(name)) for name in RAW_COLUMNS}
+
+
+def publish_raw(hdfs, metastore, config, data=None, run_id="run_20261226T100000000000Z"):
+    """Put the rows in a lake the way that a load does: files, partitions, properties."""
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp) / "part-00000.parquet"
+
+        def write(table: pa.Table, folder: str) -> Files:
+            # A real file has more columns than the star schema reads.
+            pq.write_table(table.append_column("created_at", pa.nulls(len(table), pa.int64())),
+                           local)
+            hdfs.upload(local, f"{folder}/{run_id}/{local.name}")
+            return Files(f"{config.lake_fs}{folder}/{run_id}", table.num_rows)
+
+        for name, table in raw_tables(data).items():
+            folder = f"{config.lake_root}/{name}"
+            columns = tuple((c, kind.hive) for c, kind in RAW_COLUMNS[name])
+            properties = {"offlake.run_id": run_id, "offlake.row_count": str(table.num_rows)}
+            split = {"frame": "capture_id", "off_ball_action": "match_id",
+                     "off_ball_action_zone": "match_id"}.get(name)
+            if split is None:
+                metastore.publish(TableVersion(
+                    name, columns, write(table, folder).location, properties))
+                continue
+            if split in table.column_names:
+                values = table[split].to_pylist()
+            else:
+                match_of = {a[0]: a[1] for a in (data or rows())["off_ball_action"]}
+                values = [match_of[a] for a in table["off_ball_action_id"].to_pylist()]
+            column = f"part_{split}"
+            files = {v: write(table.filter(pa.array([x == v for x in values])),
+                              f"{folder}/{column}={v}") for v in sorted(set(values))}
+            metastore.publish(TableVersion(name, columns, config.lake_fs + folder, properties,
+                                           column, files))

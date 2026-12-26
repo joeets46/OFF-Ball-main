@@ -1,5 +1,6 @@
 .PHONY: up down test logs seed install sim-up sim-down sim-logs lake-up lake-down lake-logs \
-	lake-build lake-load lake-verify lake-ready hive-up hive-sql hive-down help
+	lake-build lake-load lake-verify lake-ready etl-image \
+	star-build star-ready hive-up hive-sql hive-down help
 
 # The lake images are large, so lake-up never downloads them by itself. On a
 # machine without them, run: make lake-up PULL=missing
@@ -75,11 +76,21 @@ lake-load: lake-ready
 lake-verify: lake-ready
 	$(ETL) run --rm --no-deps offlake verify
 
+lake-ready: etl-image
+	$(ETL) up -d --pull $(PULL) --wait postgres namenode datanode metastore
+
+# Build the star schema from the lake tables. PostgreSQL is not needed. Do not
+# run it twice at once, or together with lake-load: nothing locks them apart.
+star-build: star-ready
+	$(ETL) run --rm --no-deps offlake star-build
+
+star-ready: etl-image
+	$(ETL) up -d --pull $(PULL) --wait namenode datanode metastore
+
 # Checks the image first: without it, `run` would build it without asking.
 # Written for both shells: from PowerShell, make runs its lines with cmd.exe.
-lake-ready:
+etl-image:
 	@docker image inspect --format "ETL image found" offball-offlake:latest || (echo ETL image not found. If Docker is running, run: make lake-build && exit 1)
-	$(ETL) up -d --pull $(PULL) --wait postgres namenode datanode metastore
 
 # Optional: SQL over the lake tables. Both profiles, for the same reason.
 HIVE = docker compose --profile lake --profile hive
@@ -114,6 +125,7 @@ help:
 	@echo "make lake-build Build the ETL image: once, or when its dependencies change"
 	@echo "make lake-load  Copy offball_sim to the lake; it is only read"
 	@echo "make lake-verify Compare the lake with offball_sim, row by row"
+	@echo "make star-build Build the star schema from the lake tables"
 	@echo "make hive-up    Start HiveServer2, for SQL over the lake; optional"
 	@echo "                First time, to download the image: PULL=missing"
 	@echo "make hive-sql   Open a SQL prompt; leave it with !quit"

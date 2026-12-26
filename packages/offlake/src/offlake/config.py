@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 class ConfigError(ValueError):
@@ -90,6 +90,10 @@ class Config:
                               f"{config.hive_database}")
         config.data_proxy_map()
         return config
+
+    def for_star(self) -> Config:
+        """The same settings with the star schema's folder and database as the target."""
+        return replace(self, lake_root=self.star_root, hive_database=self.star_database)
 
     def data_proxy_map(self) -> dict[str, str]:
         if not self.data_proxy:

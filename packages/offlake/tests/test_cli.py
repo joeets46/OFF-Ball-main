@@ -4,6 +4,7 @@ import pytest
 
 from offlake import cli
 from offlake.hdfs import HdfsError
+from offlake.star_build import BuildError
 
 
 @pytest.fixture(autouse=True)
@@ -24,6 +25,21 @@ def test_load_succeeds_quietly(monkeypatch):
     monkeypatch.setattr(cli, "run_load", seen.append)
     assert cli.main(["load"]) == 0
     assert seen[0].source_database
+
+
+def test_star_build_succeeds(monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli, "run_star_build", seen.append)
+    assert cli.main(["star-build"]) == 0
+    assert seen[0].star_database
+
+
+def test_a_failed_star_build_is_one_line(monkeypatch, capsys):
+    def fail(config):
+        raise BuildError("nothing was published")
+    monkeypatch.setattr(cli, "run_star_build", fail)
+    assert cli.main(["star-build"]) == 1
+    assert capsys.readouterr().err == "offlake star-build: nothing was published\n"
 
 
 def test_an_expected_error_is_one_line_without_a_traceback(monkeypatch, capsys):

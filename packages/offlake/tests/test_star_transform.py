@@ -125,7 +125,7 @@ def test_the_unknown_zone_is_the_only_added_row(star):
     ("dim_match", "match"), ("dim_player", "player"), ("dim_action_type", "off_ball_action_type")])
 def test_the_other_dimensions_equal_their_raw_table(star, dimension, raw):
     source = raw_tables()[raw]
-    assert star[dimension].equals(source.select(star[dimension].column_names))
+    assert star[dimension].equals(source)
 
 
 def test_a_lake_without_actions_gives_empty_tables():

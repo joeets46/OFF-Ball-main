@@ -77,7 +77,9 @@ class Metastore:
         self._client = client
         self._database = database
 
-    def ensure_database(self, location: str) -> None:
+    def ensure_database(
+            self, location: str,
+            description: str = "Unchanged copies of the tracking tables, loaded by offlake") -> None:
         """Create the database, which owns the lake folder ``location``.
 
         No two databases may share a folder: each load deletes the files that
@@ -90,14 +92,15 @@ class Metastore:
                 exists = True
                 if other != location:
                     raise MetastoreError(f"Hive database {name} belongs to {other}, "
-                                         f"not to {location}: check LAKE_ROOT and HIVE_DATABASE")
+                                         f"not to {location}: check the *_ROOT and "
+                                         "*_DATABASE settings")
             elif _overlap(other, location):
                 raise MetastoreError(f"{location} is already used by Hive database {name} "
-                                     f"({other}): check LAKE_ROOT and HIVE_DATABASE")
+                                     f"({other}): check the *_ROOT and *_DATABASE settings")
         if not exists:
             self._client.create_database(Database(
                 name=self._database, locationUri=location, parameters={},
-                description="Unchanged copies of the tracking tables, loaded by offlake"))
+                description=description))
 
     def publish(self, version: TableVersion) -> Changes:
         """Make the table show ``version``, creating it if needed.

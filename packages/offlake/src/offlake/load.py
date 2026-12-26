@@ -11,6 +11,7 @@ import re
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import pyarrow.parquet as pq
@@ -23,9 +24,10 @@ from .tables import TABLES, Table
 
 FILE_NAME = "part-00000.parquet"
 
-#: One folder per load, named after the snapshot. Cleaning up deletes only
+#: One folder per load, named after its time. Cleaning up deletes only
 #: folders with exactly this kind of name.
 _RUN_ID = re.compile(r"run_\d{8}T\d{12}Z")
+_RUN_NAME = "run_%Y%m%dT%H%M%S%fZ"
 
 
 class LoadError(RuntimeError):
@@ -52,7 +54,7 @@ def full_load(source: Source, hdfs: Hdfs, metastore: Metastore, config: Config,
               log: Callable[[str], None] = print) -> Loaded:
     metastore.ensure_database(config.lake_fs + config.lake_root)
     snapshot_at, database_oid = source.snapshot()
-    run_id = snapshot_at.strftime("run_%Y%m%dT%H%M%S%fZ")
+    run_id = run_name(snapshot_at)
     # All types first: an unknown one must stop the load before it writes.
     for table in TABLES:
         source.columns(table)
@@ -77,9 +79,14 @@ def full_load(source: Source, hdfs: Hdfs, metastore: Metastore, config: Config,
         metastore.publish(version)
     log(f"  published {len(versions)} tables in Hive database {config.hive_database}")
 
-    removed = sum(_remove_old(hdfs, metastore, table, config) for table in TABLES)
+    removed = sum(remove_old(hdfs, metastore, table, config) for table in TABLES)
     log(f"  removed   {removed} old folder(s)")
     return Loaded(run_id, {v.name: int(v.properties["offlake.row_count"]) for v in versions})
+
+
+def run_name(moment: datetime) -> str:
+    """The folder name for a load at this UTC time."""
+    return moment.strftime(_RUN_NAME)
 
 
 def _write_table(source: Source, hdfs: Hdfs, table: Table, config: Config,
@@ -126,7 +133,7 @@ def _folder(config: Config, table: Table, value: int | None = None) -> str:
     return folder if value is None else f"{folder}/{table.partition.column}={value}"
 
 
-def _remove_old(hdfs: Hdfs, metastore: Metastore, table: Table, config: Config) -> int:
+def remove_old(hdfs: Hdfs, metastore: Metastore, table: Table, config: Config) -> int:
     """Delete the load folders that the Hive table does not use. Returns how many."""
     used = metastore.locations(table.name)
     base = _folder(config, table)

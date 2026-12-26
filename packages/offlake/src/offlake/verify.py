@@ -70,7 +70,7 @@ def _compare_table(source: Source, hdfs: Hdfs, published: Published, table: Tabl
     for value in sorted({*in_source, *in_lake}, key=lambda v: (v is not None, v)):
         # A partition that one side does not have is compared with no rows.
         ours = source.read(table, value) if value in in_source else iter(())
-        theirs = _lake_rows(hdfs, in_lake[value], schema, config) if value in in_lake else iter(())
+        theirs = lake_rows(hdfs, in_lake[value], schema, config) if value in in_lake else iter(())
         try:
             rows, problem = compare_rows(ours, theirs, table.key)
         except WrongFile as exc:
@@ -82,18 +82,25 @@ def _compare_table(source: Source, hdfs: Hdfs, published: Published, table: Tabl
     return total, problems
 
 
-def _lake_rows(hdfs: Hdfs, location: str, schema: pa.Schema,
-               config: Config) -> Iterator[pa.RecordBatch]:
-    """Every row in a folder. Like Hive, it reads all files except hidden ones."""
+def lake_rows(hdfs: Hdfs, location: str, schema: pa.Schema, config: Config,
+              other_columns: bool = False) -> Iterator[pa.RecordBatch]:
+    """Every row in a folder. Like Hive, it reads all files except hidden ones.
+
+    The files must have exactly the columns of ``schema``. With ``other_columns``
+    they may have more, which are not read.
+    """
     folder = location.removeprefix(config.lake_fs)
     for name in sorted(hdfs.files(folder)):
         if name.startswith(("_", ".")):
             continue
         with hdfs.open(f"{folder}/{name}") as stream:
             file = pq.ParquetFile(stream)
-            if not file.schema_arrow.equals(schema):
-                raise WrongFile(f"{folder}/{name} has other columns or types than the source")
-            yield from file.iter_batches(batch_size=config.batch_rows)
+            stored = file.schema_arrow
+            if other_columns:
+                stored = pa.schema([f for f in stored if f.name in schema.names])
+            if not stored.equals(schema):
+                raise WrongFile(f"{folder}/{name} has other columns or types than expected")
+            yield from file.iter_batches(batch_size=config.batch_rows, columns=schema.names)
 
 
 def compare_rows(source: Iterator[pa.RecordBatch], lake: Iterator[pa.RecordBatch],
