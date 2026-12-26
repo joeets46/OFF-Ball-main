@@ -104,10 +104,12 @@ def lake_rows(hdfs: Hdfs, location: str, schema: pa.Schema, config: Config,
 
 
 def compare_rows(source: Iterator[pa.RecordBatch], lake: Iterator[pa.RecordBatch],
-                 key: tuple[str, ...]) -> tuple[int, str | None]:
+                 key: tuple[str, ...], names: tuple[str, str] = ("Postgres", "the lake"),
+                 ) -> tuple[int, str | None]:
     """The number of equal rows, and the first difference if there is one.
 
-    The two sides may cut their batches at different rows.
+    The two sides may cut their batches at different rows. ``names`` is what a
+    message calls them.
     """
     ours = theirs = None
     same = 0
@@ -117,15 +119,15 @@ def compare_rows(source: Iterator[pa.RecordBatch], lake: Iterator[pa.RecordBatch
             return same, None
         if ours is None or theirs is None:
             row = (theirs if ours is None else ours).slice(0, 1).to_pylist()[0]
-            return same, f"{_name(row, key)} is only in {'the lake' if ours is None else 'Postgres'}"
+            return same, f"{_name(row, key)} is only in {names[1] if ours is None else names[0]}"
         size = min(ours.num_rows, theirs.num_rows)
         left, right = ours.slice(0, size), theirs.slice(0, size)
         if not left.equals(right):
             for i, (a, b) in enumerate(zip(left.to_pylist(), right.to_pylist())):
                 if a != b:
                     column = next(c for c in a if a[c] != b[c])
-                    return same + i, (f"{_name(a, key)}: {column} is {a[column]} in Postgres, "
-                                      f"{b[column]} in the lake")
+                    return same + i, (f"{_name(a, key)}: {column} is {a[column]} in {names[0]}, "
+                                      f"{b[column]} in {names[1]}")
         same += size
         ours, theirs = ours.slice(size), theirs.slice(size)
 

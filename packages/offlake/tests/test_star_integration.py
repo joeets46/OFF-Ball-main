@@ -7,11 +7,13 @@ import pyarrow.parquet as pq
 import pytest
 from lake_services import files, quiet
 
+from offlake import cli
 from offlake.hdfs import Hdfs, HdfsError
 from offlake.load import run_load
 from offlake.metastore import open_metastore
 from offlake.star_build import BuildError, run_star_build
 from offlake.star_tables import STAR_TABLES
+from offlake.star_verify import run_star_verify
 
 pytestmark = [pytest.mark.database, pytest.mark.lake]
 
@@ -63,3 +65,23 @@ def test_a_build_cannot_write_or_delete_outside_its_folder(lake):
     hdfs = Hdfs(config.for_star())
     with pytest.raises(HdfsError, match="outside the lake folder"):
         hdfs.delete(config.lake_root + "/match")
+
+
+def test_verify_accepts_the_build_and_finds_a_lost_action(lake, monkeypatch, tmp_path, capsys):
+    config, _ = lake
+    run_load(config, quiet)
+    run_star_build(config, quiet)
+    monkeypatch.setattr(cli.Config, "from_env", lambda: config)
+    fs = files(config)
+    stored = fs.find("/lake_test")
+    assert cli.main(["star-verify"]) == 0
+    assert "the star schema equals the raw tables" in capsys.readouterr().out
+    assert fs.find("/lake_test") == stored, "verify wrote or deleted something"
+
+    # Replace the fact table's file by one without its first action.
+    [file] = fs.find(config.star_root + "/fact_off_ball_action")
+    local = tmp_path / "fact.parquet"
+    pq.write_table(read(config, "fact_off_ball_action").slice(1), local)
+    Hdfs(config.for_star()).upload(local, file)
+    assert any("1 action(s) lost" in problem for problem in run_star_verify(config, quiet))
+    assert cli.main(["star-verify"]) == 1

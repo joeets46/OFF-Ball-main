@@ -15,9 +15,11 @@ def no_settings(monkeypatch):
 
 
 @pytest.mark.parametrize("problems, code", [([], 0), (["match: row 1"], 1)])
-def test_verify_fails_when_there_are_differences(monkeypatch, problems, code):
-    monkeypatch.setattr(cli, "run_verify", lambda config: problems)
-    assert cli.main(["verify"]) == code
+@pytest.mark.parametrize("command, function", [("verify", "run_verify"),
+                                               ("star-verify", "run_star_verify")])
+def test_verify_fails_when_there_are_differences(monkeypatch, command, function, problems, code):
+    monkeypatch.setattr(cli, function, lambda config: problems)
+    assert cli.main([command]) == code
 
 
 def test_load_succeeds_quietly(monkeypatch):

@@ -1,67 +1,21 @@
 """The star build from start to end, with stand-ins for HDFS and Hive."""
 
 import dataclasses
-from datetime import datetime, timedelta, timezone
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from lake_fakes import FakeClient, LocalHdfs
-from star_data import FINAL, publish_raw, raw_tables, rows
+from star_data import (
+    CONFIG, FINAL, NAMES, RAW_1, RAW_2, STAR, Lake, raw_tables, rows, without_action_9)
 
 from offlake import star_build
-from offlake.config import Config
 from offlake.hdfs import HdfsError
-from offlake.metastore import Metastore
-from offlake.star_build import BuildError, build, check, transform
+from offlake.star_build import BuildError, check, transform
 from offlake.star_tables import STAR_TABLES
-
-CONFIG = Config.from_env({})
-STAR = CONFIG.for_star()
-RAW_1, RAW_2 = "run_20261226T100000000000Z", "run_20261226T110000000000Z"
-NAMES = [t.name for t in STAR_TABLES]
-
-
-class Lake:
-    def __init__(self, base):
-        self.hdfs = LocalHdfs(base)
-        self.raw_client, self.client = FakeClient(), FakeClient()
-        self.raw = Metastore(self.raw_client, CONFIG.hive_database)
-        self.star = Metastore(self.client, STAR.hive_database)
-        self.now = datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
-        self.log = []
-        self.load()
-
-    def load(self, data=None, run_id=RAW_1):
-        publish_raw(self.hdfs, self.raw, CONFIG, data, run_id)
-
-    def build(self):
-        self.now += timedelta(minutes=1)
-        return build(self.hdfs, self.raw, self.star, CONFIG, self.log.append, self.now)
-
-    def seen(self):
-        """What a reader of Hive sees."""
-        out = {}
-        for name in NAMES:
-            [location] = self.star.locations(name)
-            [file] = self.hdfs.path(location.removeprefix(CONFIG.lake_fs)).iterdir()
-            out[name] = pq.read_table(file)
-        return out
-
-    def files(self, root):
-        return {p: p.stat().st_mtime_ns for p in self.hdfs.path(root).rglob("*") if p.is_file()}
-
 
 @pytest.fixture
 def lake(tmp_path):
     return Lake(tmp_path)
-
-
-def without_action_9():
-    data = rows()
-    data["off_ball_action"] = data["off_ball_action"][:-1]
-    data["off_ball_action_zone"] = [z for z in data["off_ball_action_zone"] if z[0] != 9]
-    return data
 
 
 def test_a_build_publishes_what_the_queries_return(lake):

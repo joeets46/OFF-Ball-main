@@ -1,6 +1,6 @@
 .PHONY: up down test logs seed install sim-up sim-down sim-logs lake-up lake-down lake-logs \
 	lake-build lake-load lake-verify lake-ready etl-image \
-	star-build star-ready hive-up hive-sql hive-down help
+	star-build star-verify star-ready hive-up hive-sql hive-down help
 
 # The lake images are large, so lake-up never downloads them by itself. On a
 # machine without them, run: make lake-up PULL=missing
@@ -84,6 +84,10 @@ lake-ready: etl-image
 star-build: star-ready
 	$(ETL) run --rm --no-deps offlake star-build
 
+# Compare the star schema with the lake tables. Fails if anything differs.
+star-verify: star-ready
+	$(ETL) run --rm --no-deps offlake star-verify
+
 star-ready: etl-image
 	$(ETL) up -d --pull $(PULL) --wait namenode datanode metastore
 
@@ -126,6 +130,7 @@ help:
 	@echo "make lake-load  Copy offball_sim to the lake; it is only read"
 	@echo "make lake-verify Compare the lake with offball_sim, row by row"
 	@echo "make star-build Build the star schema from the lake tables"
+	@echo "make star-verify Compare the star schema with the lake tables"
 	@echo "make hive-up    Start HiveServer2, for SQL over the lake; optional"
 	@echo "                First time, to download the image: PULL=missing"
 	@echo "make hive-sql   Open a SQL prompt; leave it with !quit"

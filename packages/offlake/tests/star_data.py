@@ -8,18 +8,26 @@ capture 20 with frames 2000 to 2009, at 10 a second.
 from __future__ import annotations
 
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from lake_fakes import FakeClient, LocalHdfs
 
-from offlake.metastore import Files, TableVersion
-from offlake.star_tables import RAW_COLUMNS, raw_schema
+from offlake.config import Config
+from offlake.metastore import Files, Metastore, TableVersion
+from offlake.star_build import build
+from offlake.star_tables import RAW_COLUMNS, STAR_TABLES, raw_schema
 
 DEFENSIVE, MIDDLE, FINAL, BOX, RIGHT, LEFT = 1, 2, 3, 4, 5, 6
 RUN, PRESS = 1, 4
+
+CONFIG = Config.from_env({})
+STAR = CONFIG.for_star()
+RAW_1, RAW_2 = "run_20261226T100000000000Z", "run_20261226T110000000000Z"
+NAMES = [t.name for t in STAR_TABLES]
 
 
 def _utc(*parts: int) -> datetime:
@@ -97,7 +105,7 @@ def raw_tables(data: dict[str, list[tuple]] | None = None) -> dict[str, pa.Table
         schema=raw_schema(name)) for name in RAW_COLUMNS}
 
 
-def publish_raw(hdfs, metastore, config, data=None, run_id="run_20261226T100000000000Z"):
+def publish_raw(hdfs, metastore, config, data=None, run_id=RAW_1):
     """Put the rows in a lake the way that a load does: files, partitions, properties."""
     with tempfile.TemporaryDirectory() as tmp:
         local = Path(tmp) / "part-00000.parquet"
@@ -129,3 +137,42 @@ def publish_raw(hdfs, metastore, config, data=None, run_id="run_20261226T1000000
                               f"{folder}/{column}={v}") for v in sorted(set(values))}
             metastore.publish(TableVersion(name, columns, config.lake_fs + folder, properties,
                                            column, files))
+
+
+def without_action_9():
+    data = rows()
+    data["off_ball_action"] = data["off_ball_action"][:-1]
+    data["off_ball_action_zone"] = [z for z in data["off_ball_action_zone"] if z[0] != 9]
+    return data
+
+
+class Lake:
+    """The raw lake above, loaded, with stand-ins for HDFS and Hive."""
+
+    def __init__(self, base):
+        self.hdfs = LocalHdfs(base)
+        self.raw_client, self.client = FakeClient(), FakeClient()
+        self.raw = Metastore(self.raw_client, CONFIG.hive_database)
+        self.star = Metastore(self.client, STAR.hive_database)
+        self.now = datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
+        self.log = []
+        self.load()
+
+    def load(self, data=None, run_id=RAW_1):
+        publish_raw(self.hdfs, self.raw, CONFIG, data, run_id)
+
+    def build(self):
+        self.now += timedelta(minutes=1)
+        return build(self.hdfs, self.raw, self.star, CONFIG, self.log.append, self.now)
+
+    def seen(self):
+        """What a reader of Hive sees."""
+        out = {}
+        for name in NAMES:
+            [location] = self.star.locations(name)
+            [file] = self.hdfs.path(location.removeprefix(CONFIG.lake_fs)).iterdir()
+            out[name] = pq.read_table(file)
+        return out
+
+    def files(self, root):
+        return {p: p.stat().st_mtime_ns for p in self.hdfs.path(root).rglob("*") if p.is_file()}
