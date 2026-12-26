@@ -5,6 +5,7 @@ description = "Copies the OFF-Ball tracking tables from PostgreSQL to Parquet on
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
+    "duckdb>=2.0",
     "fsspec>=2026.9",
     "psycopg[binary]>=3.2",
     "pyarrow>=27",

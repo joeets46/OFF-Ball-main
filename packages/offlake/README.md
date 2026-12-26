@@ -2,8 +2,8 @@
 
 Copies the 11 `tracking` tables that [offsim](../offsim/) fills from PostgreSQL
 to Parquet files on HDFS, and creates a Hive table for each. The data arrives
-unchanged: no joins, no calculations. Fact and dimension tables come later and
-will be built from these tables.
+unchanged: no joins, no calculations. A second step builds a
+[star schema](#the-star-schema) from these raw tables, for reports.
 
 **The source is only read.** Every read runs in a read-only transaction, as a
 database role that can only `SELECT`.
@@ -40,6 +40,10 @@ folders.
 If a load fails before step 3, the tables still point at the previous files.
 Run it again: the next load also removes what the failed one left behind.
 
+`make star-build` then reads the raw tables back from HDFS, works out the star
+tables with [DuckDB](https://duckdb.org/), checks them, and publishes them in the
+same order: write all files, switch the tables, delete the old files.
+
 ## Run it
 
 From the repository root. `offball_sim` needs data first; see
@@ -50,19 +54,75 @@ make lake-build               # 1. Build the ETL image: first time only
 make lake-up PULL=missing     # 2. Start HDFS and the metastore, and download them the first time
 make lake-load                # 3. Copy offball_sim to the lake
 make lake-verify              # 4. Compare every row with offball_sim
-make down                     # 5. Stop everything; the data is kept
+make star-build               # 5. Build the star schema from the lake
+make star-verify              # 6. Compare the star schema with the lake
+make down                     # 7. Stop everything; the data is kept
 ```
 
-After the first time, steps 3 and 4 are enough: they start PostgreSQL, HDFS and
-the metastore if needed. Run step 1 again only when `pyproject.toml`, `uv.lock`
-or the `Dockerfile` changes. The source code is mounted, so a code change needs
-no build.
+After the first time, steps 3 to 6 are enough: they start the services they
+need. Run them in this order, one at a time. Run step 1 again only when
+`pyproject.toml`, `uv.lock` or the `Dockerfile` changes. The source code is
+mounted, so a code change needs no build.
 
 The first build downloads about 90 MB, and the lake images are about 1 GB.
 
 `make lake-verify` ends with `the lake equals the source`, or lists the
 differences and fails. It compares with PostgreSQL as it is *now*, so differences
 are expected if the simulator has run since the last load.
+
+`make star-verify` ends with `the star schema equals the raw tables`, or fails in
+the same way. It works out every value again with separate code. If the lake was
+loaded after the last build, it says so: run `make star-build` again.
+
+## The star schema
+
+The raw tables are copies of the source, so most questions need several joins
+and a few rules, such as which delivery of a match counts. `make star-build`
+applies those rules once and writes seven tables that are easy to query. It
+reads only the lake, never PostgreSQL.
+
+```mermaid
+erDiagram
+    dim_match       ||--o{ fact_off_ball_action : "match_id"
+    dim_date        ||--o{ fact_off_ball_action : "date_key"
+    dim_player      ||--o{ fact_off_ball_action : "player_id"
+    dim_action_type ||--o{ fact_off_ball_action : "off_ball_action_type_id"
+    dim_pitch_zone  ||--o{ fact_off_ball_action : "primary_zone_id"
+    fact_off_ball_action ||--o{ bridge_action_zone : "off_ball_action_id"
+    dim_pitch_zone  ||--o{ bridge_action_zone : "pitch_zone_id"
+```
+
+Hive database `star_tracking`, files under `/lake/star/tracking`, no partitions.
+
+| Table | One row is | Holds |
+|---|---|---|
+| `fact_off_ball_action` | one off-ball action | the keys above, the player's team and shirt number in that match, how it was detected, and its period, start clock and duration |
+| `bridge_action_zone` | one zone that one action touched | `is_primary` marks the zone that is also in the fact table |
+| `dim_match` | one match | teams, kickoff in UTC, pitch size |
+| `dim_date` | one day | year, quarter, month, weekday; whole years, from the first match to the last |
+| `dim_player` | one player | name, and the ids in Hudl and SuccessFactors |
+| `dim_action_type` | one kind of action | name, and in or out of possession |
+| `dim_pitch_zone` | one pitch zone | name and borders, plus one row `-1`, "Unknown" |
+
+Team and shirt number are in the fact table, not in `dim_player`, because they
+can change from match to match.
+
+### The primary zone
+
+An action can touch several zones, and zones overlap: the penalty box is inside
+the final third. To count each action once, the fact table keeps one zone,
+**the third of the pitch where the action started**.
+
+1. Only the defensive, middle and final third can be the primary zone. The
+   penalty box and the half-spaces are only in the bridge.
+2. If the action touched one third, it is that one.
+3. If it touched several, it is the one it entered first.
+4. If it touched several and the time of any is missing, or it touched none, the
+   zone is `-1`, "Unknown". Actions coded by an analyst have no times.
+
+So use `primary_zone_id` to count actions, and the bridge to ask which actions
+touched a zone. Joining the fact table to the bridge repeats an action once for
+each zone, so do not sum or count the fact table after that join.
 
 ## Query it with SQL
 
@@ -78,6 +138,8 @@ make hive-down                # Stop it; the lake keeps running
 The lake must have been loaded once. PostgreSQL is not needed. The first query
 takes about 15 seconds, because the engine starts with it; later ones take a few
 seconds. The `INFO` lines are normal: the result is the table at the end.
+
+### Queries on the raw tables
 
 Five queries to paste into the prompt, from easy to harder:
 
@@ -146,8 +208,81 @@ WHERE place <= 3
 ORDER BY match_id, team_side, place;
 ```
 
-Only read with it. Nothing stops an `INSERT` or `DROP TABLE` here. It would not
-reach PostgreSQL, and `make lake-load` puts the lake tables back.
+### Queries on the star tables
+
+The prompt opens in `raw_tracking`, so switch first:
+
+```sql
+USE star_tracking;
+```
+
+**1. Actions per match.** The match, the date and the count.
+
+```sql
+SELECT m.match_id, d.full_date, d.weekday_name, m.home_team_name, m.away_team_name,
+       count(*) AS actions
+FROM fact_off_ball_action f
+JOIN dim_match m ON m.match_id = f.match_id
+JOIN dim_date d ON d.date_key = f.date_key
+GROUP BY m.match_id, d.full_date, d.weekday_name, m.home_team_name, m.away_team_name
+ORDER BY m.match_id;
+```
+
+**2. Kinds of action, and how long they last.** Actions that an analyst coded have
+no duration; `avg` skips them, and `with_a_time` says how many are left.
+
+```sql
+SELECT t.phase, t.name, count(*) AS actions, count(f.duration_s) AS with_a_time,
+       round(avg(f.duration_s), 2) AS average_s
+FROM fact_off_ball_action f
+JOIN dim_action_type t ON t.off_ball_action_type_id = f.off_ball_action_type_id
+GROUP BY t.phase, t.name
+ORDER BY actions DESC, t.name;
+```
+
+**3. Where each team's actions start.** One zone for each action, so the counts
+add up to the number of actions.
+
+```sql
+SELECT f.team_name, z.name AS starting_third, count(*) AS actions
+FROM fact_off_ball_action f
+JOIN dim_pitch_zone z ON z.pitch_zone_id = f.primary_zone_id
+GROUP BY f.team_name, z.name
+ORDER BY f.team_name, actions DESC, starting_third;
+```
+
+**4. Every zone that actions touched.** Uses the bridge. An action is counted once
+in each zone it touched, so the counts add up to more than the number of actions.
+
+```sql
+SELECT z.name AS zone_name, count(*) AS actions_that_touched_it,
+       sum(CASE WHEN b.is_primary THEN 1 ELSE 0 END) AS started_in_it
+FROM bridge_action_zone b
+JOIN dim_pitch_zone z ON z.pitch_zone_id = b.pitch_zone_id
+GROUP BY z.name
+ORDER BY actions_that_touched_it DESC, zone_name;
+```
+
+**5. The three busiest players of each team in each match.** Players with the same
+count share a place, so a team can have more than three rows.
+
+```sql
+WITH counted AS (
+  SELECT f.match_id, f.team_name, f.shirt_number, p.display_name, count(*) AS actions,
+         rank() OVER (PARTITION BY f.match_id, f.team_name ORDER BY count(*) DESC) AS place
+  FROM fact_off_ball_action f
+  JOIN dim_player p ON p.player_id = f.player_id
+  GROUP BY f.match_id, f.team_name, f.shirt_number, p.display_name
+)
+SELECT match_id, team_name, place, shirt_number, display_name, actions
+FROM counted
+WHERE place <= 3
+ORDER BY match_id, team_name, place, shirt_number;
+```
+
+Only read with the prompt. Nothing stops an `INSERT` or `DROP TABLE` here. It
+would not reach PostgreSQL; `make lake-load` puts the raw tables back, and
+`make star-build` the star tables.
 
 ## Memory
 
@@ -173,6 +308,22 @@ those runs a load took 24 and 56 seconds, and a verify 16 seconds.
 The HiveServer2 values include the SQL prompt, which runs in the same container.
 After the first queries it keeps about 1.1 GB until `make hive-down`.
 
+The star commands were measured on 26 December 2026, on the same laptop and also
+with test data as large as `offball_sim`. They use the same container and limit
+as a load, and do not need PostgreSQL.
+
+| Command | Highest, first load | Highest, after a re-delivery | Time |
+|---|--:|--:|--:|
+| `star-build` | 186 MiB | 183 MiB | 5 to 7 s |
+| `star-verify` | 177 MiB | 177 MiB | 3 to 4 s |
+
+The first load had 792,000 positions, the second 1,254,000. Memory hardly
+changes, because positions are not read, and of the frames only those that an
+action uses are kept. HDFS and the metastore used up to 929 MiB together, so a
+build needs about 1.1 GB in all. The values in this table were read about 50
+times a second inside the container, counted as `docker stats` does. The time
+leaves out starting the services.
+
 ## Known limits
 
 - **One DataNode, replication 1.** Each HDFS block exists once. If the DataNode
@@ -187,10 +338,26 @@ After the first queries it keeps about 1.1 GB until `make hive-down`.
   much more. HiveServer2 can also change the tables, so only read with it.
 - **Publishing is not one atomic step.** The tables switch one after another, so
   someone reading at that exact moment can see old and new data together.
+- **The star schema is rebuilt whole**, and only by `make star-build`. A load does
+  not update it. Like the lake, it has no history.
+- **Nothing locks a build and a load apart.** A build stops without publishing if
+  it sees that the raw tables changed, but do not run the two together, or two
+  builds at once.
+- **Action ids are not permanent.** When a detection model runs again, the source
+  deletes its actions and creates new ones with new ids. Do not store
+  `off_ball_action_id` outside the lake.
+- **Some fact columns can be empty.** Actions coded by an analyst have no period,
+  start clock, duration, model version or confidence. A player missing from the
+  match squad has no team or shirt number.
+- **The star holds actions only.** For positions, speed and distance, use the raw
+  tables. `led_to_hudl_instance_id` points into Hudl, which is not in the lake.
+- **Dates are UTC.** `date_key` is the UTC day of the kickoff, not the local one.
+- **Hive does not enforce the keys** between the star tables. `make star-verify`
+  checks them.
 - **Local use only.** HDFS, the metastore and HiveServer2 have no login, so their
   ports are open on `127.0.0.1` only. The Hadoop 3.2.1 images are old and unmaintained.
 
-## The tables
+## The raw tables
 
 Hive database `raw_tracking`, files under `/lake/raw/tracking`.
 
@@ -229,6 +396,8 @@ Docker; the defaults are for running on the host.
 | `ETL_BATCH_ROWS` | `50000` | Rows held in memory at a time |
 | `LAKE_ROOT` | `/lake/raw/tracking` | HDFS folder |
 | `HIVE_DATABASE` | `raw_tracking` | Hive database |
+| `STAR_ROOT` | `/lake/star/tracking` | HDFS folder of the star schema. Must be outside `LAKE_ROOT` |
+| `STAR_HIVE_DATABASE` | `star_tracking` | Hive database of the star schema |
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `127.0.0.1`, `55432`, `offball`, `offball` | Source server |
 | `HDFS_NAMENODE_HOST`, `HDFS_HTTP_PORT` | `127.0.0.1`, `9870` | HDFS |
 | `HDFS_DATA_PORT` | `9864` | DataNode port on the host |
@@ -243,6 +412,8 @@ docker compose up -d --wait postgres
 make lake-up
 uv run offlake load
 uv run offlake verify
+uv run offlake star-build
+uv run offlake star-verify
 ```
 
 [.env.example](../../.env.example) shows how to change the Hadoop version. Only
@@ -255,7 +426,9 @@ uv run pytest packages/offlake
 ```
 
 The tests that need PostgreSQL or the lake are skipped when those are not
-running. They use their own database, HDFS folder and Hive database.
+running. They use their own database, HDFS folder and Hive databases. One of them
+runs the whole life of the data: load, build, deliver a match again, run the
+detection again, load, build, verify.
 
 ## Layout
 
@@ -267,4 +440,8 @@ running. They use their own database, HDFS folder and Hive database.
 | `source` | the read-only snapshot, read in batches |
 | `hdfs` | upload, list and delete files |
 | `metastore` | create Hive tables and point them at new files |
-| `load`, `verify`, `cli` | the two commands |
+| `load`, `verify` | copy the raw tables, and compare them with PostgreSQL |
+| `star_tables` | the seven star tables, their columns and keys |
+| `star_sql/` | one SQL file for each star table, and `primary_zone.sql` for the rule above |
+| `star_build`, `star_verify` | build the star tables, and compare them with the raw ones |
+| `cli` | the four commands |

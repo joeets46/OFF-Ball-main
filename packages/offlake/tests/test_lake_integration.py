@@ -8,9 +8,9 @@ HDFS folder and Hive database, and removes them at the end.
 
 import dataclasses
 
-import fsspec
 import pyarrow.parquet as pq
 import pytest
+from lake_services import files, quiet
 
 from offlake import cli
 from offlake.hdfs import Hdfs, HdfsError
@@ -24,44 +24,8 @@ from offsim.sink import PostgresSink
 pytestmark = [pytest.mark.database, pytest.mark.lake]
 
 
-def quiet(_):
-    pass
-
-
-def _remove(config):
-    fs = _files(config)
-    with open_metastore(config) as metastore:
-        client = metastore._client
-        if config.hive_database in client.get_all_databases():
-            for table in client.get_all_tables(config.hive_database):
-                client.drop_table(config.hive_database, table, False)
-            client.drop_database(config.hive_database, False, False)
-    if fs.exists("/lake_test"):
-        fs.rm("/lake_test", recursive=True)
-
-
-def _files(config):
-    return fsspec.filesystem("webhdfs", host=config.namenode_host, user="test",
-                             port=config.namenode_http_port, data_proxy=config.data_proxy_map())
-
-
-@pytest.fixture(scope="module")
-def lake(db):
-    config, conn = db
-    assert (config.lake_root, config.hive_database) == ("/lake_test/raw/tracking", "raw_tracking_test")
-    try:
-        Hdfs(config).check()
-        with open_metastore(config):
-            pass
-    except (HdfsError, MetastoreError) as exc:
-        pytest.skip(str(exc))
-    _remove(config)  # what an interrupted test run left behind
-    yield config, conn
-    _remove(config)
-
-
 def _stored(config) -> list[str]:
-    return _files(config).find(config.lake_root)
+    return files(config).find(config.lake_root)
 
 
 def test_the_commands_load_and_verify(lake, monkeypatch, capsys):
@@ -84,7 +48,7 @@ def test_files_hold_the_values_that_psycopg_reads(lake, table, key):
     """Independent of verify, which turns both sides into Arrow with our own code."""
     config, conn = lake
     run_load(config, quiet)
-    fs = _files(config)
+    fs = files(config)
     with open_metastore(config) as metastore:
         folders = [f.removeprefix(config.lake_fs) for f in metastore.locations(table)]
     rows = [tuple(r.values()) for folder in folders for f in fs.ls(folder, detail=False)

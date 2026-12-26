@@ -37,7 +37,7 @@ then reviewing the result by hand. The measurement lives in
 | **Mapping** | [mapping/](mapping/) | Table-level for all 153 in-scope tables, column-level for the key ones, plus the 47 excluded |
 | **Dictionary** | [dictionary/](dictionary/) | Every OLTP table and column with its description, generated from the live database |
 | **Simulated data** | [packages/offsim/](packages/offsim/) | Seeded fake data for the `tracking` schema, written to its own `offball_sim` database |
-| **Lake** | [packages/offlake/](packages/offlake/) | Copies the `tracking` tables from `offball_sim` to Parquet on HDFS, with a Hive table for each |
+| **Lake** | [packages/offlake/](packages/offlake/) | Copies the `tracking` tables from `offball_sim` to Parquet on HDFS, with a Hive table for each, and builds a star schema from them |
 | **Docs** | [docs/](docs/) | Conventions, the eleven systems, the scope boundary, the ingestion contract |
 
 ## The numbers
@@ -136,6 +136,8 @@ data on purpose, are in [packages/offsim/README.md](packages/offsim/README.md).
 | `make lake-up` | Start HDFS and the Hive Metastore. The first time, add `PULL=missing` to download them |
 | `make lake-load` | Copy `offball_sim` to the lake. `offball_sim` is only read |
 | `make lake-verify` | Compare every row in the lake with `offball_sim` |
+| `make star-build` | Build the star schema from the lake tables. PostgreSQL is not needed |
+| `make star-verify` | Compare the star schema with the lake tables |
 | `make lake-down` | Stop HDFS, the metastore and HiveServer2; the data is kept |
 | `make lake-logs` | Follow the HDFS and metastore logs |
 | `make hive-up` | Optional: start HiveServer2, for SQL over the lake. The first time, add `PULL=missing` |
@@ -177,6 +179,8 @@ flowchart LR
     PG[("PostgreSQL<br/>offball_sim")] -->|read only| ETL["offlake<br/>runs once, then stops"]
     ETL -->|Parquet files| HDFS[("HDFS")]
     ETL -->|table definitions| HMS[("Hive Metastore")]
+    HDFS -->|raw tables| STAR["offlake star-build"]
+    STAR -->|star tables| HDFS
 ```
 
 It needs data in `offball_sim`, so finish the [Quick start](#quick-start) first.
@@ -186,20 +190,45 @@ make lake-build               # 1. Build the ETL image: first time only, about 9
 make lake-up PULL=missing     # 2. Start the lake; the first time it downloads about 1 GB
 make lake-load                # 3. Copy the tables
 make lake-verify              # 4. Should end with: the lake equals the source
+make star-build               # 5. Build the star schema from the lake
+make star-verify              # 6. Should end with: the star schema equals the raw tables
 ```
 
-After the first time, only steps 3 and 4 are needed.
+After the first time, only steps 3 to 6 are needed, in this order.
+
+The **star schema** (Hive database `star_tracking`) is the part to query for
+reports: one row per off-ball action, five dimensions around it, and a bridge
+table for the zones.
+
+```mermaid
+flowchart TB
+    M["dim_match"] --- F["fact_off_ball_action<br/>one row per action"]
+    D["dim_date"] --- F
+    P["dim_player"] --- F
+    T["dim_action_type"] --- F
+    F ---|"primary zone"| Z["dim_pitch_zone"]
+    F --- B["bridge_action_zone<br/>every zone touched"]
+    B --- Z
+```
+
+An action can touch several zones. Its *primary* zone is the third of the pitch
+where it started, or "Unknown", so each action is counted once.
 
 - **Memory:** about 0.7 GB when idle and 1.5 GB during a load or verify,
-  PostgreSQL included.
+  PostgreSQL included. Building the star schema needs about 1.1 GB, without
+  PostgreSQL.
 - **Limits:** one DataNode with replication 1, so each file exists only once.
-  Every load is a full load; incremental loading is not built yet.
+  Every load is a full load; incremental loading is not built yet. A load does
+  not update the star schema: run `make star-build` after it.
 
 To query the tables with SQL, run `make hive-up PULL=missing` and then
-`make hive-sql`. It is optional and uses up to 1.4 GB more. There are
-[five example queries](packages/offlake/README.md#query-it-with-sql) to try.
+`make hive-sql`. It is optional and uses up to 1.4 GB more. There are five
+example queries for
+[the raw tables](packages/offlake/README.md#queries-on-the-raw-tables) and five
+for [the star schema](packages/offlake/README.md#queries-on-the-star-tables).
 
-Details, the measured memory for each service and all known limits are in
+What each star table holds, the primary zone rule, the measured memory for each
+service and all known limits are in
 [packages/offlake/README.md](packages/offlake/README.md).
 
 ## Regenerating the derived artifacts
@@ -312,7 +341,7 @@ docs/              conventions, source systems, scope boundary, ingestion contra
 target/            upstream model documented as a constraint on the sources
 tools/             Python package: derivation, generation, assertions
 packages/offsim/   seeded fake data for tracking, with its own tests
-packages/offlake/  copies tracking to Parquet on HDFS and Hive, with its own tests
+packages/offlake/  copies tracking to HDFS and Hive and builds a star schema, with its own tests
 packages/api/      read-only REST API over the simulated data, with its own tests
 tests/             pytest: schemas load, every table has a PK, mapping is complete
 ```
